@@ -142,7 +142,7 @@
         "crane": "crane",
         "gradle2nix": "gradle2nix",
         "nixpkgs": [
-          "nixpkgs-unstable"
+          "nixpkgs"
         ],
         "rust-overlay": "rust-overlay"
       },
@@ -932,7 +932,7 @@
         "fenix": "fenix",
         "flake-utils": "flake-utils_5",
         "nixpkgs": [
-          "nixpkgs-unstable"
+          "nixpkgs"
         ]
       },
       "locked": {

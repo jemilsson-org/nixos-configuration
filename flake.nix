@@ -13,11 +13,11 @@
     };
     fafnir = {
       url = "git+ssh://git@github.com/jemilsson/fafnir";
-      inputs.nixpkgs.follows = "nixpkgs-unstable";
+      inputs.nixpkgs.follows = "nixpkgs";
     };
     syna = {
       url = "git+ssh://git@github.com/jemilsson/syna";
-      inputs.nixpkgs.follows = "nixpkgs-unstable";
+      inputs.nixpkgs.follows = "nixpkgs";
     };
     claude-code = {
       url = "github:sadjow/claude-code-nix";
