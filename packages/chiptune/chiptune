@@ -84,7 +84,8 @@ def parse_abc(text, harmonize=False):
             if junk:
                 raise ValueError(f"unsupported syntax near {junk!r}")
         pos = match.end()
-        beats = (int(num) if num else 1) / (int(den[1:]) if den else unit)
+        # beats count quarter notes (--bpm is quarter notes per minute); L: sets the unit
+        beats = (int(num) if num else 1) / (int(den[1:] or 2) if den else 1) * 4 / unit
         if chord:
             notes = [name(*mm) for mm in re.findall(NOTE, chord)]
             steps.append((" ".join(notes), beats, "arp"))
