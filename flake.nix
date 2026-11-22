@@ -73,7 +73,6 @@
         th-sarabun-new = prev.callPackage ./packages/th-sarabun-new { };
         nix-tcp-proxy = prev.callPackage ./packages/nix-tcp-proxy { };
         mx-debounce = prev.callPackage ./packages/mx-debounce { };
-        chiptune = prev.callPackage ./packages/chiptune { };
         fafnir = fafnir.packages.${system}.default;
         syna = syna.packages.${system}.default;
         claude-code = claude-code.packages.${system}.default;
@@ -260,7 +259,6 @@
 
       packages.${system} = {
         mx-debounce = pkgs.callPackage ./packages/mx-debounce { };
-        chiptune = pkgs.callPackage ./packages/chiptune { };
         webcam-calibrate = pkgs.callPackage ./machines/jester/webcam-calibrate.nix { };
         kimi-code = pkgs.kimi-code;
         inherit nl1-builder-keygen;
@@ -354,22 +352,6 @@
       checks.x86_64-linux.jester-nl1-builder-eval = nl1Eval;
 
       checks.x86_64-linux.jester-slice-invariants = sliceEval;
-
-      # Golden-trace self-test for chiptune/pcbeep: --events output for every
-      # bundled sfx plus a chords/ties/accidentals ABC diffed against committed
-      # goldens, pcbeep --dry-run verb trace diffed against its golden, and
-      # rejection of invalid pcbeep input. No device, no audio. Run:
-      # nix build .#checks.x86_64-linux.chiptune
-      checks.x86_64-linux.chiptune =
-        pkgs.runCommand "chiptune-test"
-          {
-            nativeBuildInputs = [ pkgs.bash pkgs.chiptune ];
-          } ''
-          export CHIPTEST_SFX_DIR=${pkgs.chiptune}/share/chiptune/sfx
-          bash ${pkgs.chiptune.src}/tests/chiptune-test.sh \
-            ${pkgs.chiptune}/bin/chiptune ${pkgs.chiptune}/bin/pcbeep
-          touch $out
-        '';
 
     };
 }
