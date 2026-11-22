@@ -1,0 +1,9 @@
+% Original level-clear jingle: fast chord run, then bVI - bVII - I chord ending
+X:1
+T:Level Clear
+M:4/4
+L:1/8
+K:C
+ G,CEG ceg c' | [GBd]2 [GBd][GBd] [GBdg]4 |
+ _A,C_E_A c_e_a c' | _B,DF_B dfb d' |
+ [_A,C_E_A]3 [_B,DF_B]3 [_B,DF_B][_B,DF_B] | [CEGc]8 | [CEGce]4 z4 |

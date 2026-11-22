@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""Chiptune player for the Realtek ALC287 PC-beep generator (one square voice, freq = 12000/N Hz).
+
+Parses ABC tunes, pipes FREQ_HZ DURATION_MS events to the privileged pcbeep
+helper (found on PATH, a capabilities wrapper around /dev/snd/hwC0D0 access)
+and plays a silent audio stream for the duration to keep the codec powered.
+
+Subcommands:
+  chiptune play FILE.abc [--bpm N] [--chords]   play an ABC file
+  chiptune sfx NAME                             play a bundled sound effect
+  chiptune list                                 list bundled sound effects
+  chiptune play/sfx ... --events                print FREQ DURATION lines instead
+
+ABC ceiling: notes, rests (z), ties, accidentals, key signature, [chord]
+arpeggios, lengths like /2 and 3/4. No triplets, repeats, multi-voice or
+bar-scoped accidentals. --chords adds a simple auto-harmony (I/IV/V).
+BPM 20..400; a played tune stays under 100000 tone events.
+"""
+
+import math
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+
+SFX_DIR = os.environ.get("CHIPTEST_SFX_DIR") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "share", "chiptune", "sfx"
+)
+PCBEEP = os.environ.get("CHIPTEST_PCBEEP") or "pcbeep"
+
+NAMES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+
+def hz(note):
+    """"ABC note name like C5, F#4, Bb3, - to Hz; - = rest (0)."""
+    if note == "-":
+        return 0.0
+    semis = NAMES[note[0]] + note.count("#") - note.count("b")
+    return 440 * 2 ** ((semis - 9) / 12 + int(note[-1]) - 4)
+
+
+def parse_abc(text, harmonize=False):
+    """Minimal ABC parser: returns a list of (notes, beats, style) steps.
+
+    One note = lead with vibrato; several = arpeggio chord; style "legato"
+    carries a tie. Raises ValueError on unsupported syntax.
+    """
+    m = re.search(r"^K:\s*([A-G][b#]?)", text, re.M)
+    if not m:
+        raise ValueError("no K: key line")
+    key = m.group(1)
+    flats = {"F": "B", "Bb": "BE", "Eb": "BEA", "Ab": "BEAD"}.get(key, "")
+    sharps = {"G": "F", "D": "FC", "A": "FCG", "E": "FCGD"}.get(key, "")
+    m = re.search(r"^L:\s*1/(\d+)", text, re.M)
+    unit = int(m.group(1)) if m else 4
+    root = hz(key + "3")  # chord root octave
+    body = "\n".join(
+        l for l in text.splitlines() if not re.match(r"^([A-Za-z]:|%)", l)
+    )
+    body = re.sub(r"\\\s*$", " ", body, flags=re.M)  # line continuations
+    body = re.sub(r"\|\]", " ", body)  # final bar line |]
+    body = re.sub(r"[|:]", " ", body)  # other bar lines; stray ] stays an error
+    body = re.sub(r"\[(?![_^=]?[A-Ga-g])", " ", body)  # stray [; keep [chord]
+    steps = []
+    NOTE = r"([_^=]?)([A-Ga-gz])([,']*)"
+
+    def name(acc, n, octv):
+        o = (5 if n.islower() else 4) + octv.count("'") - octv.count(",")
+        n = n.upper()
+        mod = {"_": "b", "^": "#", "=": ""}.get(
+            acc, "b" if n in flats else "#" if n in sharps else ""
+        )
+        return f"{n}{mod}{o}"
+
+    pattern = re.compile(r"(?:\[([^\]]*)\]|(" + NOTE + r"))(\d*)(/\d*)?(-?)")
+    pos = 0
+    for match in pattern.finditer(body):
+        chord = match.group(1)
+        acc, n, octv, num, den, tie = match.groups()[2:8]
+        if body[pos:match.start()].strip():
+            junk = body[pos:match.start()].strip()
+            if junk:
+                raise ValueError(f"unsupported syntax near {junk!r}")
+        pos = match.end()
+        beats = (int(num) if num else 1) / (int(den[1:]) if den else unit)
+        if chord:
+            notes = [name(*mm) for mm in re.findall(NOTE, chord)]
+            steps.append((" ".join(notes), beats, "arp"))
+        elif n == "z":
+            steps.append(("-", beats, ""))
+        else:
+            lead = name(acc, n, octv)
+            if harmonize:
+                off = round(12 * math.log2(hz(lead) / root)) % 12
+                iv = (5, 9, 12)
+                v = (7, 11, 14)
+                chord = iv if off in (5, 9) else v if off in (2, 11) else (0, 4, 7)
+                freqs = [hz(lead)] + [root * 2 ** (s / 12) for s in chord]
+                steps.append((freqs, beats, "harm"))
+            else:
+                style = "legato" if tie else "vib" if beats >= 1 else ""
+                steps.append((lead, beats, style))
+    if body[pos:].strip():
+        raise ValueError(f"unsupported syntax near {body[pos:].strip()!r}")
+    return steps
+
+
+def events_for(steps, bpm):
+    """Expand steps into (freq_hz, duration_ms) events for pcbeep."""
+    beat = 60.0 / bpm
+    out = []
+    for notes, beats, style in steps:
+        dur = beats * beat
+        freqs = notes if isinstance(notes, list) else [hz(n) for n in notes.split()]
+        gate = dur - (0.02 if style != "legato" else 0)
+        if style == "harm":  # lead on every other slot, chord tones between
+            freqs = [x for c in freqs[1:] for x in (freqs[0], c)]
+        t0 = 0.0
+        i = 0
+        t = 0.0
+        while t < gate:
+            if len(freqs) > 1:  # arpeggio, 30 ms per note
+                slot = min(0.03, gate - t)
+                f = freqs[i % len(freqs)]
+                i += 1
+            else:
+                f = freqs[0]
+                if style == "vib" and t > 0.15:  # delayed vibrato, ~6 Hz
+                    f *= 1 + 0.03 * (1 if int(t * 12) % 2 else -1)
+                slot = min(0.01, gate - t)
+            if f <= 0:
+                out.append((0, max(1, round(slot * 1000))))
+            else:
+                n = max(1, min(255, round(12000 / f)))
+                out.append((12000 / n, max(1, round(slot * 1000))))
+            t += slot
+        out.append((0, max(1, round((dur - gate) * 1000)) if dur > gate else 1))
+    return out
+
+
+def silent_wav(seconds):
+    """Minimal 16-bit mono 8 kHz silent WAV in memory, for pw-play."""
+    rate = 8000
+    frames = max(1, int(rate * seconds))
+    data = b"\x00\x00" * frames
+    hdr = b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVE"
+    hdr += b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
+    hdr += b"data" + struct.pack("<I", len(data))
+    return hdr + data
+
+
+def run_piped(events, total_s):
+    """Pipe events to pcbeep while pw-play keeps the codec awake."""
+    payload = "".join(f"{int(round(f))} {d}\n" for f, d in events).encode()
+    pw = None
+    try:
+        pw = subprocess.Popen(
+            ["pw-play", "-"], stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        pw.stdin.write(silent_wav(total_s + 0.5))
+        pw.stdin.close()
+    except (OSError, BrokenPipeError):
+        pass  # no PipeWire; beeps still work
+    beep = subprocess.Popen([PCBEEP], stdin=subprocess.PIPE)
+    try:
+        beep.stdin.write(payload)
+        beep.stdin.close()
+    except BrokenPipeError:
+        pass
+    if beep.wait() != 0:
+        raise SystemExit(beep.returncode)
+    if pw is not None:
+        try:
+            pw.wait(timeout=total_s + 5)
+        except subprocess.TimeoutExpired:
+            pw.kill()
+
+
+def total_seconds(events):
+    return sum(d for _, d in events) / 1000.0
+
+
+def play_abc(path, bpm, harmonize, do_events):
+    with open(path) as f:
+        steps = parse_abc(f.read(), harmonize)
+    events = events_for(steps, bpm)
+    if len(events) > 100000:
+        raise SystemExit(f"chiptune: {path} expands to {len(events)} events, over the 100000 limit")
+    if do_events:
+        for f, d in events:
+            print(f"{int(round(f))} {d}")
+        return
+    run_piped(events, total_seconds(events))
+
+
+def main(argv):
+    args = list(argv[1:])
+    do_events = "--events" in args
+    args = [a for a in args if a != "--events"]
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    if args[0] == "list":
+        for name in sorted(
+            os.path.splitext(f)[0]
+            for f in os.listdir(SFX_DIR)
+            if f.endswith(".abc")
+        ):
+            print(name)
+        return 0
+    bpm = 120
+    harmonize = False
+    if "--chords" in args:
+        harmonize = True
+        args.remove("--chords")
+    if "--bpm" in args:
+        i = args.index("--bpm")
+        try:
+            bpm = int(args[i + 1])
+        except (IndexError, ValueError):
+            raise SystemExit("chiptune: --bpm needs an integer")
+        if not 20 <= bpm <= 400:
+            raise SystemExit("chiptune: bpm out of range (20..400)")
+        del args[i : i + 2]
+    if args[0] == "play" and len(args) == 2:
+        play_abc(args[1], bpm, harmonize, do_events)
+        return 0
+    if args[0] == "sfx" and len(args) == 2:
+        path = os.path.join(SFX_DIR, args[1] + ".abc")
+        if not os.path.isfile(path):
+            raise SystemExit(f"chiptune: no sfx named {args[1]!r} (see 'chiptune list')")
+        play_abc(path, bpm, harmonize, do_events)
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

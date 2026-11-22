@@ -1,0 +1,7 @@
+% Test tune exercising chords, ties, accidentals, lengths and rests
+X:1
+T:Kitchen Sink
+M:4/4
+L:1/8
+K:G
+ [GBd]2 G/2A/2 ^F E- | E D B,,2 z2 | _B C3/2D/2 [CEGc]4 |]

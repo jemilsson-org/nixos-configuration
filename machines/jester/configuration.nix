@@ -72,6 +72,7 @@ in
     ./nix-retry.nix
     ./iwlwifi-watchdog.nix
     ../../config/mx-debounce.nix
+    ../../config/chiptune.nix
 
   ];
 
