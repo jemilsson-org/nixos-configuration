@@ -26,7 +26,7 @@ import sys
 import time
 
 SFX_DIR = os.environ.get("CHIPTEST_SFX_DIR") or os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "share", "chiptune", "sfx"
+    os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "share", "chiptune", "sfx"
 )
 PCBEEP = os.environ.get("CHIPTEST_PCBEEP") or "pcbeep"
 
