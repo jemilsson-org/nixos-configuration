@@ -14,6 +14,9 @@
     };
   };
 
+  # Pareto Security: periodic host security checks + tray icon
+  services.paretosecurity.enable = true;
+
   # Laptop suspend/power button configuration
   services.logind = {
     settings = {
