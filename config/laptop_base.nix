@@ -73,9 +73,18 @@
         # HWP transiently raises EPP under load: snappier compile/LSP bursts
         # on AC with no battery cost.
         CPU_HWP_DYN_BOOST_ON_AC = 1;
-        USB_AUTOSUSPEND = 0;
+        USB_AUTOSUSPEND = 1;
 
       };
+    };
+
+    # Clean shutdown before hard 0% battery cutoff (especially important on f2fs).
+    upower = {
+      enable = true;
+      percentageLow = 15;
+      percentageCritical = 5;
+      percentageAction = 3;
+      criticalPowerAction = "PowerOff";
     };
 
     hardware = {
@@ -171,7 +180,6 @@
       OnBootSec = "1min";
       OnUnitActiveSec = "60s";
       AccuracySec = "10s";
-      Persistent = true;
     };
   };
 

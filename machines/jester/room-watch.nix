@@ -64,37 +64,25 @@ let
         return v / np.linalg.norm(v)
   '';
   # Prints the cosine similarity (-1..1) between the snapshot's embedding
-  # and the last-sent snapshot's stored embedding. Prints -1 (the minimum
-  # possible similarity, forces "send") when there is no previous state or
-  # on any error, so a failure sends rather than silently drops - the same
-  # fail-open contract the dhash gate had.
+  # and the last-sent snapshot's stored embedding, and saves the newly
+  # computed embedding to out_path so the caller can atomically move it
+  # into state_path after sending without running CLIP a second time.
+  # Prints -1 (forces "send") when there is no previous state or on any
+  # error, preserving the fail-open contract.
   snapshotDistance = pkgs.writeText "snapshot-distance.py" ''
     import sys
     import numpy as np
 
     exec(open("${clipEmbed}").read())
 
-    model_path, img_path, state_path = sys.argv[1], sys.argv[2], sys.argv[3]
+    model_path, img_path, state_path, out_path = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
     try:
         e = embed(model_path, img_path)
+        np.savetxt(out_path, e)
         prev = np.loadtxt(state_path, dtype=np.float32)
         print(float(np.dot(e, prev)))
     except Exception:
         print(-1.0)
-  '';
-  saveEmbedding = pkgs.writeText "snapshot-save-embedding.py" ''
-    import os
-    import sys
-    import numpy as np
-
-    exec(open("${clipEmbed}").read())
-
-    model_path, img_path, state_path = sys.argv[1], sys.argv[2], sys.argv[3]
-    e = embed(model_path, img_path)
-    # Atomic write: a crash mid-write must not leave a corrupt state file.
-    tmp = state_path + ".tmp"
-    np.savetxt(tmp, e)
-    os.replace(tmp, state_path)
   '';
 
   # Telegram alert with an AI one-liner. Vision via the local
@@ -131,7 +119,10 @@ let
     last=$(${pkgs.coreutils}/bin/stat -c %Y "$statefile" 2>/dev/null || ${pkgs.coreutils}/bin/echo 0)
     [ $((now - last)) -ge 15 ] || exit 0
 
-    sim=$(${dedupPython}/bin/python3 ${snapshotDistance} ${clipModel} "$img" "$statefile")
+    tmp_emb=$(${pkgs.coreutils}/bin/mktemp "$statefile.XXXXXX")
+    trap '${pkgs.coreutils}/bin/rm -f "$tmp_emb"' EXIT
+
+    sim=$(${dedupPython}/bin/python3 ${snapshotDistance} ${clipModel} "$img" "$statefile" "$tmp_emb")
     if ${pkgs.gawk}/bin/awk -v s="$sim" 'BEGIN { exit !(s >= 0.80) }'; then
       ${pkgs.coreutils}/bin/echo "skipping near-duplicate snapshot (similarity $sim): $img"
       exit 0
@@ -160,12 +151,14 @@ let
     esac
     [ -n "$desc" ] || desc="Motion detected"
 
-    ${pkgs.curl}/bin/curl -s -m 30 \
+    if ${pkgs.curl}/bin/curl -fsS -m 30 \
       "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendPhoto" \
       -F "chat_id=$TELEGRAM_CHAT_ID" -F "photo=@$img" \
-      -F "caption=$desc" >/dev/null \
-      && ${dedupPython}/bin/python3 ${saveEmbedding} ${clipModel} "$img" "$statefile" \
-      || ${pkgs.coreutils}/bin/echo "telegram send failed for $img" >&2
+      -F "caption=$desc" >/dev/null; then
+      [ -s "$tmp_emb" ] && ${pkgs.coreutils}/bin/mv -f "$tmp_emb" "$statefile"
+    else
+      ${pkgs.coreutils}/bin/echo "telegram send failed for $img" >&2
+    fi
   '';
 
   motionConf = pkgs.writeText "room-watch-motion.conf" ''

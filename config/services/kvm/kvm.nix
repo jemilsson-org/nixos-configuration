@@ -2,7 +2,8 @@
 {
 
 boot = {
-  kernelModules = [ "kvm-intel" "kvm-amd" "acpi_call" ];
+  # kvm-intel / kvm-amd are already detected per-host in hardware-configuration.nix;
+  # forcing both here makes systemd-modules-load fail on Intel or AMD machines.
   binfmt.emulatedSystems = [ "aarch64-linux" ];
 };
 virtualisation = {

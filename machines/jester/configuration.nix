@@ -104,8 +104,6 @@ in
 
 
   environment.variables = {
-    WLR_DRM_DEVICES = "/dev/dri/card0:/dev/dri/card1";
-    #WLR_BACKEND = "vulkan";
     # Interactive cargo only (nix-build sandbox scrubs env, so determinism
     # of nix-built derivations is unaffected). sccache caches rustc output
     # to S3; mold cuts link time on big Rust workspaces.
@@ -189,6 +187,11 @@ in
     options = lib.mkForce "--delete-older-than 14d";
     dates = lib.mkForce "weekly";
   };
+
+  # auto-optimise-store already deduplicates on every build, so base.nix's
+  # persistent full-store nix-optimise timer is redundant I/O.
+  nix.optimise.automatic = lib.mkForce false;
+  systemd.services.nix-gc.unitConfig.ConditionACPower = true;
 
   # Inode guard (2026-10-19): root (f2fs, fixed inode count) hit 100% of
   # its 10.25M inodes with 88G free, so every write failed with ENOSPC.
@@ -431,7 +434,6 @@ in
   networking.modemmanager.enable = false;
 
   systemd.tmpfiles.rules = [
-    "L+    /opt/rocm/hip   -    -    -     -    ${pkgs.rocmPackages.clr}"
     # Seed portal-login's SSID -> pass-entry mapping on first boot only ("C"
     # copies just the once, unlike "L+"): the user is meant to edit this
     # in place afterwards without a rebuild overwriting it.
@@ -441,14 +443,6 @@ in
       TheUrbanCoWorking=wifi/TheUrbanCoWorking
     ''}"
   ];
-
-  hardware.graphics.extraPackages = with pkgs; [
-  vpl-gpu-rt
-  ];
-  # For 32 bit applications 
-  # hardware.graphics.extraPackages32 = with pkgs; [
-  #   # RADV is used by default, no need for amdvlk
-  # ];
 
   /*
   age.rekey = {
@@ -473,10 +467,12 @@ in
   system.stateVersion = "23.05";
 
   # Run nixos-upgrade hourly (overrides base.nix's "Mon..Fri 02:00") to track
-  # the hourly claude-code input bumps. Shrink the randomized delay from base's
-  # 1h so runs don't bunch toward the next hour's window.
+  # the hourly claude-code input bumps, gated on AC power so battery/travel
+  # sessions don't wake the CPU/network for rebuilds. Shrink the randomized
+  # delay from base's 1h so runs don't bunch toward the next hour's window.
   system.autoUpgrade.dates = lib.mkForce "hourly";
   system.autoUpgrade.randomizedDelaySec = lib.mkForce "10m";
+  systemd.services.nixos-upgrade.unitConfig.ConditionACPower = true;
 
   boot = {
     extraModulePackages = with config.boot.kernelPackages; [ acpi_call ];
@@ -519,7 +515,8 @@ in
     #kernelPackages = pkgs.linuxPackages_6_6;
     #kernelPackages = pkgs.unstable.linuxPackages_latest;
 
-    binfmt.emulatedSystems = [ ];
+    # mkForce: kvm.nix adds aarch64-linux and list options concatenate.
+    binfmt.emulatedSystems = lib.mkForce [ ];
   };
 
   # Shorter page-scan intervals while connectable: the MX Anywhere 3S sleeps
@@ -599,11 +596,12 @@ in
   services.udev.extraRules =
     let
       ehomewei-lanes = pkgs.writeShellScript "ehomewei-lanes" ''
-        export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.diffutils pkgs.gnugrep ]}
+        export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep ]}
         # Disambiguate the X1 Pro's two panels: they ship identical EDID
-        # serials, which breaks per-output rules in Hyprland. When both are
-        # connected with identical EDIDs, give the second one a modified EDID
-        # (serial 0x02010100) via debugfs and reprobe. Runtime, not
+        # serials (0x01010100), which breaks per-output rules in Hyprland.
+        # When both are connected with identical serials, give the non-audio
+        # panel (CTA-861 byte 0x83 = 0xb2, matching rtk-dp8.bin) a modified
+        # EDID (serial 0x02010100) via debugfs and reprobe. Runtime, not
         # drm.edid_firmware: a boot-time override binds to connector names,
         # so any other monitor on that connector got the panel's EDID too.
         # Overrides are reset on disconnected connectors so they never stick
@@ -614,14 +612,32 @@ in
             [ -e "$f" ] && printf reset > "$f"
           done
         done
-        rtk=0 other=0 panels=()
+        rtk=0 other=0 panels=() serials=()
         for edid in /sys/class/drm/card*-DP-*/edid; do
-          [ -s "$edid" ] || continue
+          # Sysfs binary attributes report st_size == 0, so `[ -s "$edid" ]`
+          # is always false; read the header directly instead.
           id=$(od -A n -t x1 -j 8 -N 4 "$edid" 2>/dev/null | tr -d ' \n')
-          if [ "$id" = "4a8b6025" ]; then rtk=1; panels+=("$edid"); else other=1; fi
+          [ -n "$id" ] || continue
+          if [ "$id" = "4a8b6025" ]; then
+            rtk=1
+            panels+=("$edid")
+            serials+=("$(od -A n -t x1 -j 12 -N 4 "$edid" 2>/dev/null | tr -d ' \n')")
+          else
+            other=1
+          fi
         done
-        if [ "''${#panels[@]}" = 2 ] && cmp -s "''${panels[0]}" "''${panels[1]}"; then
-          conn=''${panels[1]%/edid}
+        if [ "''${#panels[@]}" = 2 ] && [ "''${serials[0]}" = "''${serials[1]}" ]; then
+          # Pick the non-audio panel (CTA-861 byte 0x83 = 0xb2) so rtk-dp8.bin
+          # always lands on the same physical panel and never strips audio from
+          # the audio-capable panel (0xf2), regardless of DP port order.
+          cta0=$(od -A n -t x1 -j 131 -N 1 "''${panels[0]}" 2>/dev/null | tr -d ' \n')
+          cta1=$(od -A n -t x1 -j 131 -N 1 "''${panels[1]}" 2>/dev/null | tr -d ' \n')
+          if [ "$cta0" = "b2" ] && [ "$cta1" != "b2" ]; then
+            target=''${panels[0]}
+          else
+            target=''${panels[1]}
+          fi
+          conn=''${target%/edid}
           for f in /sys/kernel/debug/dri/*/"''${conn#*-}"/edid_override; do
             [ -e "$f" ] && cat ${./edid/rtk-dp8.bin} > "$f"
           done
@@ -796,18 +812,17 @@ in
       #};
     };
 
-  dhcpcd = {
-    enable = true;
-    extraConfig = "
-    define 108 uint32 ipv6only_preferred
-    request ipv6only_preferred
-    ";
-  };
+  # Request DHCPv4 option 108 (RFC 8925 IPv6-only preferred) via
+  # NetworkManager instead of running a competing standalone dhcpcd daemon.
+  networkmanager.settings.connection."ipv4.dhcp-ipv6-only-preferred" = "yes";
 
   networkmanager.dispatcherScripts = [
     {
       type = "basic";
       source = pkgs.replaceVars ./prefer-ipv4-fallback.sh {
+        coreutils = pkgs.coreutils;
+        gnugrep = pkgs.gnugrep;
+        iproute2 = pkgs.iproute2;
         iputils = pkgs.iputils;
         gawk = pkgs.gawk;
       };
@@ -819,12 +834,12 @@ in
         case "''${CONNECTIVITY_STATE:-}" in
           # Units are not PartOf the target, so stop them by glob; the link
           # deletion in wireguard-wg2.service's ExecStop removes the routes.
-          PORTAL) systemctl stop 'wireguard-wg2*.service' ;;
+          PORTAL) ${pkgs.systemd}/bin/systemctl stop 'wireguard-wg2*.service' ;;
           # Restarting the target pulls both services back in via WantedBy.
           # Guard on the link so routine FULL transitions don't churn wg2.
           FULL)
             ${pkgs.iproute2}/bin/ip link show wg2 >/dev/null 2>&1 \
-              || systemctl restart wireguard-wg2.target
+              || ${pkgs.systemd}/bin/systemctl restart wireguard-wg2.target
             ;;
         esac
       '';
@@ -853,8 +868,13 @@ in
   };
 
   services = {
-    xserver = {
-      videoDrivers = [ "modesetting" ];
+    tlp.settings = {
+      # Preserve ThinkPad battery longevity when docked/plugged in.
+      START_CHARGE_THRESH_BAT0 = 75;
+      STOP_CHARGE_THRESH_BAT0 = 80;
+      # Keep the Synaptics Prometheus fingerprint reader off USB autosuspend
+      # across AC/BAT transitions (mirrors the udev rule above).
+      USB_DENYLIST = "06cb:00fc";
     };
     undervolt = {
       enable = false;
@@ -949,8 +969,6 @@ in
     # whether key-release events go missing across a suspend/resume cycle
     # (a candidate cause of the post-resume password auth failures).
     libinput
-    # Credential store read by portal-login; not otherwise on PATH.
-    pass
     cargo-sweep
     # Wrapper scopes AWS_PROFILE=sccache-shared to sccache invocations only
     # so it doesn't bleed into other AWS-aware tools in the shell.
@@ -964,7 +982,6 @@ in
     mold
     docker
     docker-compose
-    ffmpeg
     #python37Packages.imutils
     #python37Packages.scipy
     #python37Packages.shapely
@@ -979,8 +996,6 @@ in
 
     #cardano-node
     #cardano-hw-cli
-
-    vulkan-validation-layers
 
     #vpp
     
@@ -1063,16 +1078,14 @@ in
     };
   };
 
-  nix = { 
-    extraOptions = ''
-        trusted-users = root jonas
-
-        extra-substituters = https://devenv.cachix.org
-        extra-trusted-public-keys = devenv.cachix.org-1:w1cLUi8dv3hnoSPGAuibQv+f9TZLr6cv/Hm9XgU50cw=
-    '';
-    settings.experimental-features = [ "nix-command" "flakes" "ca-derivations" ];
-    settings.builders-use-substitutes = true;
-
+  nix.settings = {
+    trusted-users = [ "root" "jonas" ];
+    extra-substituters = [ "https://devenv.cachix.org" ];
+    extra-trusted-public-keys = [
+      "devenv.cachix.org-1:w1cLUi8dv3hnoSPGAuibQv+f9TZLr6cv/Hm9XgU50cw="
+    ];
+    experimental-features = [ "nix-command" "flakes" "ca-derivations" ];
+    builders-use-substitutes = true;
   };
 
   hardware = {
@@ -1355,7 +1368,9 @@ in
   # derivations honor the host's prefer-ipv4-fallback dispatcher. Without
   # this, glibc inside the sandbox uses RFC 3484 default precedence (v6
   # preferred), and big VSIX/etc fetches over a slow IPv6 path crawl.
-  nix.settings.extra-sandbox-paths = [ "/etc/gai.conf" ];
+  # Trailing '?' marks it optional so early-boot builds before the first
+  # NetworkManager event never fail.
+  nix.settings.extra-sandbox-paths = [ "/etc/gai.conf?" ];
   nix.settings.substituters = lib.mkAfter [
     # Prebuilt upstream Hyprland (jester runs the hyprwm/Hyprland flake build).
     "https://hyprland.cachix.org"
@@ -1367,9 +1382,8 @@ in
 
   # Run the compositor (and matching xdg portal) from the upstream Hyprland
   # flake instead of nixpkgs-unstable. mkForce overrides the package set in the
-  # shared config/i3_x11.nix module. hyprctl stays on nixpkgs-unstable (only
-  # `hyprctl dispatch dpms on` is used; IPC skew is negligible) to avoid a
-  # hyprctl binary collision in environment.systemPackages.
+  # shared config/i3_x11.nix module; programs.hyprland adds it (and matching
+  # hyprctl) to environment.systemPackages cleanly without collisions.
   programs.hyprland.package = lib.mkForce hyprland.packages.${pkgs.system}.hyprland;
   programs.hyprland.portalPackage = lib.mkForce hyprland.packages.${pkgs.system}.xdg-desktop-portal-hyprland;
 
@@ -1387,6 +1401,7 @@ in
   # wiped wholesale. Stays out of .git, node_modules, .direnv, result.
   systemd.user.services.cargo-sweep-workspace = {
     description = "Sweep stale Rust build artifacts in ~/workspace";
+    unitConfig.ConditionACPower = true;
     serviceConfig = {
       Type = "oneshot";
       Nice = 19;
@@ -1398,8 +1413,8 @@ in
       ws="$HOME/workspace"
       [ -d "$ws" ] || exit 0
       # Wipe whole target/ dirs older than 30 days (sibling Cargo.toml).
-      find "$ws" -type d -name target -prune \
-        \( -path '*/node_modules/*' -o -path '*/.git/*' \) -prune -o \
+      find "$ws" \
+        \( -name .git -o -name node_modules -o -name .direnv -o -name result \) -prune -o \
         -type d -name target -prune -print0 2>/dev/null \
       | while IFS= read -r -d "" t; do
           [ -f "$(dirname "$t")/Cargo.toml" ] || continue

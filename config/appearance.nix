@@ -19,15 +19,6 @@ in
     noto-fonts
     noto-fonts-color-emoji
     font-awesome
-    # WhiteSur theme packages
-    whitesur-gtk-theme
-    whitesur-icon-theme
-    whitesur-cursors
-    nordzy-icon-theme
-    # Additional theme packages
-    gnome-themes-extra
-    adwaita-icon-theme
-    papirus-icon-theme
   ];
 
   # Font configuration
@@ -238,10 +229,10 @@ in
     mode = "444";
   };
 
-  # Qt theming to match WhiteSur Dark
+  # Qt theming to match WhiteSur Dark (qt5ct configures both Qt5 and Qt6 on Wayland)
   qt = {
     enable = true;
-    platformTheme = "gtk2";
+    platformTheme = "qt5ct";
     style = lib.mkForce "adwaita-dark";
   };
 
@@ -249,9 +240,6 @@ in
   environment.sessionVariables = {
     # WhiteSur Dark GTK theme
     GTK_THEME = "WhiteSur-Dark";
-    
-    # Qt settings to match WhiteSur Dark
-    QT_QPA_PLATFORMTHEME = "gtk2";
     
     # CHROMIUM_FLAGS removed 2026-06: dead since the bwrap rewrap - the inner
     # nixpkgs chromium wrapper never reads $CHROMIUM_FLAGS, so none of the
@@ -268,9 +256,6 @@ in
     # Java applications with WhiteSur theming
     _JAVA_OPTIONS = "-Dawt.useSystemAAFontSettings=on -Dswing.aatext=true -Dfile.encoding=UTF-8 -Dswt.gtk.theme=WhiteSur-Dark";
     JAVA_FONTS = "/etc/java-fonts.properties";
-    
-    # Electron apps Nord styling
-    ELECTRON_EXTRA_LAUNCH_ARGS = "@/etc/electron-flags.conf";
     
     # Wine with IBM Plex fonts
     WINEDLLOVERRIDES = "winemenubuilder.exe=d";
@@ -334,161 +319,6 @@ in
   # Icon cache for better performance
   gtk.iconCache.enable = true;
 
-  # Nord-themed browser user stylesheet with Aurora colors
-  environment.etc."chromium/user-stylesheet.css".text = ''
-    /* NixOS-inspired Dark Theme with NixOS Blue */
-    :root {
-      /* NixOS color palette */
-      --nixos-dark-bg: #2e3440;
-      --nixos-darker-bg: #242832;
-      --nixos-light-bg: #3b4252;
-      --nixos-blue: #5277c3; /* Primary NixOS blue */
-      --nixos-light-blue: #7596d3; /* Lighter NixOS blue */
-      --nixos-text: #d8dee9;
-      --nixos-light-text: #eceff4;
-      --nixos-accent: #5277c3;
-      /* Status colors using NixOS blue variants */
-      --nixos-success: #5e81ac; /* Muted blue-green */
-      --nixos-warning: #d08770; /* Orange */
-      --nixos-error: #bf616a; /* Red */
-      --nixos-info: #5277c3; /* NixOS blue */
-    }
-    
-    /* Global styling */
-    * {
-      font-family: "IBM Plex Sans", system-ui, sans-serif !important;
-      line-height: 1.5 !important;
-    }
-    
-    /* Headings and titles use Vegur */
-    h1, h2, h3, h4, h5, h6,
-    .title, .heading, [class*="title"], [class*="heading"],
-    [role="heading"] {
-      font-family: "Vegur", "IBM Plex Sans", sans-serif !important;
-      font-weight: 600 !important;
-    }
-    
-    /* Dark background */
-    body, html {
-      background-color: var(--nixos-dark-bg) !important;
-      color: var(--nixos-text) !important;
-    }
-    
-    /* Headings with NixOS color variants and Vegur font */
-    h1 { 
-      color: var(--nixos-blue) !important;
-      font-family: "Vegur", sans-serif !important;
-      font-size: 2em !important;
-    }
-    h2 { 
-      color: var(--nixos-light-blue) !important;
-      font-family: "Vegur", sans-serif !important;
-      font-size: 1.5em !important;
-    }
-    h3 { 
-      color: var(--nixos-accent) !important;
-      font-family: "Vegur", sans-serif !important;
-      font-size: 1.17em !important;
-    }
-    h4 { 
-      color: var(--nixos-success) !important;
-      font-family: "Vegur", sans-serif !important;
-      font-size: 1em !important;
-    }
-    h5 { 
-      color: var(--nixos-info) !important;
-      font-family: "Vegur", sans-serif !important;
-      font-size: 0.83em !important;
-    }
-    h6 { 
-      color: var(--nixos-light-text) !important;
-      font-family: "Vegur", sans-serif !important;
-      font-size: 0.67em !important;
-    }
-    
-    /* Links use NixOS blue colors */
-    a {
-      color: var(--nixos-blue) !important;
-      text-decoration: none !important;
-    }
-    a:hover {
-      color: var(--nixos-light-blue) !important;
-      text-decoration: underline !important;
-    }
-    
-    /* Forms with NixOS styling */
-    input, textarea, select {
-      background-color: var(--nixos-light-bg) !important;
-      border: 1px solid var(--nixos-blue) !important;
-      color: var(--nixos-text) !important;
-      padding: 0.5em !important;
-      border-radius: 4px !important;
-    }
-    
-    /* Buttons with NixOS blue accent */
-    button, input[type="button"], input[type="submit"] {
-      background-color: var(--nixos-blue) !important;
-      color: var(--nixos-light-text) !important;
-      border: none !important;
-      padding: 0.5em 1em !important;
-      border-radius: 4px !important;
-      cursor: pointer !important;
-    }
-    button:hover {
-      background-color: var(--nixos-light-blue) !important;
-    }
-    
-    /* Code blocks */
-    code, pre {
-      font-family: "IBM Plex Mono", monospace !important;
-      background-color: var(--nixos-light-bg) !important;
-      color: var(--nixos-success) !important;
-      padding: 0.2em 0.4em !important;
-      border-radius: 3px !important;
-    }
-  '';
-
-  environment.etc."firefox/user.js".text = ''
-    // Firefox font preferences for IBM Plex (with Vegur for fallback)
-    user_pref("font.name.serif.x-western", "IBM Plex Serif");
-    user_pref("font.name.sans-serif.x-western", "IBM Plex Sans");
-    user_pref("font.name.monospace.x-western", "IBM Plex Mono");
-    user_pref("font.name-list.serif.x-western", "IBM Plex Serif");
-    user_pref("font.name-list.sans-serif.x-western", "IBM Plex Sans, Vegur");
-    user_pref("font.name-list.monospace.x-western", "IBM Plex Mono");
-    
-    // Force font substitution
-    user_pref("gfx.font_rendering.fontconfig.fontlist.enabled", true);
-    user_pref("browser.display.use_document_fonts", 0);
-  '';
-
-  # Application-specific font configurations
-  
-  # VS Code font configuration
-  environment.etc."Code/User/settings.json".text = builtins.toJSON {
-    "editor.fontFamily" = "IBM Plex Mono, 'Courier New', monospace";
-    "editor.fontSize" = 13;
-    "editor.fontLigatures" = true;
-    "terminal.integrated.fontFamily" = "IBM Plex Mono";
-    "terminal.integrated.fontSize" = 13;
-    "workbench.fontFamily" = "IBM Plex Sans";
-    "chat.editor.fontFamily" = "IBM Plex Mono";
-    "debug.console.fontFamily" = "IBM Plex Mono";
-    "markdown.preview.fontFamily" = "IBM Plex Sans, sans-serif";
-    "editor.codeLens.fontFamily" = "IBM Plex Sans";
-    "markdown.styles" = [
-      "h1, h2, h3, h4, h5, h6 { font-family: 'Vegur', 'IBM Plex Sans', sans-serif !important; }"
-    ];
-  };
-
-  # Electron applications font configuration
-  environment.etc."electron-flags.conf".text = ''
-    --font-render-hinting=none
-    --font-family="IBM Plex Sans"
-    --enable-font-antialiasing
-    --disable-font-subpixel-positioning
-  '';
-
   # Java applications font configuration
   environment.etc."java-fonts.properties".text = ''
     # IBM Plex font mapping for Java applications
@@ -506,19 +336,5 @@ in
     monospaced.bold.latin-1=IBM Plex Mono Bold
     monospaced.italic.latin-1=IBM Plex Mono Italic
     monospaced.bolditalic.latin-1=IBM Plex Mono Bold Italic
-  '';
-
-  # Wine font configuration
-  environment.etc."wine/fonts.reg".text = ''
-    REGEDIT4
-
-    [HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\FontSubstitutes]
-    "Arial"="IBM Plex Sans"
-    "Helvetica"="IBM Plex Sans"
-    "Times New Roman"="IBM Plex Serif"
-    "Courier New"="IBM Plex Mono"
-    "MS Sans Serif"="IBM Plex Sans"
-    "MS Serif"="IBM Plex Serif"
-    "System"="IBM Plex Sans"
   '';
 }

@@ -38,8 +38,9 @@ let
   webcamCalibrate = pkgs.callPackage ./webcam-calibrate.nix { };
 in
 {
-  # Use latest kernel from unstable for xe driver DP-MST fixes (needs 6.21+)
-  boot.kernelPackages = pkgs.unstable.linuxPackages_latest;
+  # Use the stable nixos-26.05 default kernel (xe is blacklisted in
+  # configuration.nix in favour of i915, so unstable.linuxPackages_latest
+  # is no longer needed and increases out-of-tree module breakage risk).
 
   # Intel IPU6 MIPI camera (OV2740 sensor, Raptor Lake).
   # kernel ipu6-isys -> libcamera "simple" pipeline -> wireplumber -> apps.

@@ -59,6 +59,8 @@ class HyprlandMonitorSetup:
 
             monitors = []
             for monitor_data in monitors_data:
+                if monitor_data["name"].startswith("HEADLESS-"):
+                    continue
                 monitor_type = self._detect_monitor_type(monitor_data["description"])
                 monitor = Monitor(
                     name=monitor_data["name"],
@@ -170,22 +172,52 @@ class HyprlandMonitorSetup:
             self.apply_config(f"{external.name},preferred,-{external.width}x0,1")
         self.apply_config(f"{self.LAPTOP_MONITOR},{self.LAPTOP_RESOLUTION},0x0,1")
 
+    @staticmethod
+    def _rtk_has_audio(connector_name: str) -> bool:
+        """Check CTA-861 basic audio bit (byte 0x83, bit 6) in sysfs EDID.
+        On the EHOMEWEI X1 Pro, the bottom/base panel has speakers (0xf2) and
+        the top/hinged panel does not (0xb2), letting us disambiguate them
+        even if both currently share serial 0x01010100."""
+        for edid_path in Path("/sys/class/drm").glob(f"card*-{connector_name}/edid"):
+            try:
+                data = edid_path.read_bytes()
+            except OSError:
+                continue
+            if len(data) > 131:
+                return bool(data[131] & 0x40)
+        return False
+
     def setup_triple_monitor_mobile(self) -> None:
         """Configure mobile setup with two 2560x1600 monitors stacked, right of laptop."""
         print("Mobile setup: Two 2560x1600 monitors - applying stacked layout right of laptop")
 
-        # Match panels by description (which embeds the EDID serial). The
-        # native panels report serial 0x01010100; one of them is overridden
-        # at the kernel level to report 0x02010100 (see configuration.nix
-        # hardware.display.outputs). DP connector names are unstable across
-        # reboots, so name-based matching does not survive.
-        rtk_orig = "desc:Invalid Vendor Codename - RTK Monitor 0x01010100"
-        rtk_mod = "desc:Invalid Vendor Codename - RTK Monitor 0x02010100"
+        # Match panels by description (which embeds the EDID serial). On the
+        # EHOMEWEI X1 Pro, the bottom/base panel (audio, CTA 0xf2) keeps its
+        # native EDID (serial 0x01010100) and the top/hinged panel (non-audio,
+        # CTA 0xb2) gets rtk-dp8.bin (serial 0x02010100) via the ehomewei-lanes
+        # udev rule in configuration.nix. Use desc: when serials are distinct,
+        # and fall back to connector names ordered by CTA-861 audio capability
+        # (non-audio top, audio bottom) if both still report identical serials.
+        rtk_orig_desc = "Invalid Vendor Codename - RTK Monitor 0x01010100"
+        rtk_mod_desc = "Invalid Vendor Codename - RTK Monitor 0x02010100"
+        descriptions = {m.description for m in self.externals}
+        if descriptions == {rtk_orig_desc, rtk_mod_desc}:
+            top_output = f"desc:{rtk_mod_desc}"
+            bottom_output = f"desc:{rtk_orig_desc}"
+        else:
+            mon1, mon2 = self.externals[0], self.externals[1]
+            audio1 = self._rtk_has_audio(mon1.name)
+            audio2 = self._rtk_has_audio(mon2.name)
+            if audio1 and not audio2:
+                top_output, bottom_output = mon2.name, mon1.name
+            else:
+                top_output, bottom_output = mon1.name, mon2.name
+
         external_height = 1600
         laptop_width = 1920
-        # Two externals stacked vertically on the right (rtk_orig top, rtk_mod
-        # bottom), laptop to their left at 0,0 (Hyprland anchors eDP-1 there),
-        # top-aligned with the top panel.
+        # Two externals stacked vertically on the right (top at 1920x0,
+        # bottom at 1920x1600), laptop to their left at 0,0 (Hyprland anchors
+        # eDP-1 there), top-aligned with the top panel.
         self.apply_config(f"{self.LAPTOP_MONITOR},{self.LAPTOP_RESOLUTION},0x0,1")
         # Native @60 on both panels: the panels' scalers reject every
         # non-EDID mode (custom CVT-RB modelines sync as garbage), and the
@@ -194,8 +226,8 @@ class HyprlandMonitorSetup:
         # if the worn USB-C port trains at 2 lanes (1260 PBN), where
         # Hyprland's ladder drops one panel to 1080p. If that happens,
         # reseat the cable or use the other USB-C port.
-        self.apply_config(f"{rtk_orig},2560x1600@60,{laptop_width}x0,1")
-        self.apply_config(f"{rtk_mod},2560x1600@60,{laptop_width}x{external_height},1")
+        self.apply_config(f"{top_output},2560x1600@60,{laptop_width}x0,1")
+        self.apply_config(f"{bottom_output},2560x1600@60,{laptop_width}x{external_height},1")
 
     def setup_triple_monitor_office(self, mon1: Monitor, mon2: Monitor) -> None:
         """Configure office setup with two 4K monitors in horizontal layout."""

@@ -191,17 +191,11 @@ in
       extraPackages = with pkgs; [
         intel-compute-runtime
         intel-media-driver
-        libvdpau-va-gl
-        libva-vdpau-driver
-        intel-vaapi-driver
         vpl-gpu-rt
       ];
       extraPackages32 = with pkgs; [
         intel-compute-runtime
         intel-media-driver
-        libvdpau-va-gl
-        libva-vdpau-driver
-        intel-vaapi-driver
         vpl-gpu-rt
       ];
     };
@@ -472,8 +466,6 @@ in
     ## LSP servers for opencode and other LLMs
 
     bash-language-server
-    nil
-    nixd
     pyright
     ruff
     rust-analyzer
@@ -603,7 +595,6 @@ in
 
 
   nixpkgs.config = {
-    allowBroken = true;
     chromium = {
       #enableAdobeFlash = true;
       #enablePepperPDF = true;
@@ -615,9 +606,6 @@ in
       #enableAdobeFlash = true;
       enableWideVine = true;
       #enableVLC = true;
-    };
-    packageOverrides = pkgs: {
-      vaapiIntel = pkgs.vaapiIntel.override { enableHybridCodec = true; };
     };
 
   };
@@ -787,17 +775,12 @@ in
   # Additional fonts beyond the main appearance configuration
   fonts.packages = with pkgs; [
     corefonts
-    google-fonts
     hack-font
     powerline-fonts
     emacs-all-the-icons-fonts
     winePackages.fonts
     tratex-font
-    dejavu_fonts
-    liberation_ttf
-    ubuntu-classic
     noto-fonts-cjk-sans
-    ibm-plex
     nerd-fonts.fira-code
     nerd-fonts.blex-mono
   ];
