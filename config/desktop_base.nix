@@ -81,7 +81,7 @@ let
   };
   signalSandboxed = mkVideoMaskedWrapper {
     name = "signal-desktop";
-    exe = "${pkgs.signal-desktop}/bin/signal-desktop";
+    exe = "${pkgs.unstable.signal-desktop}/bin/signal-desktop";
     preArgs = [ "--enable-features=WebRtcPipeWireCamera" ];
   };
 
@@ -357,7 +357,7 @@ in
 
     #Communication
     pidgin
-    signal-desktop      # provides .desktop entry, icons, mime; bin/signal-desktop
+    unstable.signal-desktop      # provides .desktop entry, icons, mime; bin/signal-desktop
     signalSandboxed     # shadowed by this bwrap wrapper (lib.hiPrio) — same
                         # V4L2/PipeWire treatment as chromiumSandboxed.
     teams-for-linux
