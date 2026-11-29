@@ -34,10 +34,11 @@
       url = "github:hyprwm/Hyprland";
     };
     # papper (markdown editor, jester only). Local path pending a remote.
-    # Deliberately NOT following nixpkgs: it pins its own gpui/crate2nix
-    # build against nixos-unstable.
+    # Follows stable nixpkgs like our other own packages, so it shares one
+    # toolchain and closure with the system instead of a second nixpkgs.
     papper = {
       url = "git+file:///home/jonas/workspace/papper?ref=master";
+      inputs.nixpkgs.follows = "nixpkgs";
     };
     # bambu-studio = {
     #   url = "github:zhaofengli/nixpkgs/bambu-studio";
