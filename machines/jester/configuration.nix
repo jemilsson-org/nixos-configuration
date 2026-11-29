@@ -67,6 +67,7 @@ in
     ./presence-lock.nix
     ./nl1-builder.nix
     ./netns-claude-glecom.nix
+    ./claude-plugins.nix
     ./jail.nix
     ./pi-lens.nix
     ./nix-retry.nix
@@ -77,7 +78,7 @@ in
 
   nixpkgs.config.permittedInsecurePackages = [
                 #"electron-24.8.6"
-];
+  ];
 
   # Hardware-attested SSH key enforcement. syna installs and gates
   # authorized_keys for every privileged user from the shared keys file.
@@ -461,7 +462,7 @@ in
     source = config.age.secrets.secret1.path;
   };
   */
-  
+
   #users.users.user1.passwordFile = config.age.secrets.secret1.path;
 
   system.stateVersion = "23.05";
