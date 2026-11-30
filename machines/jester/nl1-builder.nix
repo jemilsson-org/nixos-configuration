@@ -95,7 +95,8 @@ in
         maxJobs = 16;
         speedFactor = 20;
         # No kvm or nixos-test: the guest has no nested virtualisation.
-        supportedFeatures = [ "big-parallel" "benchmark" ];
+        # CA outputs, such as Lean models and generated windows, have no memory tag.
+        supportedFeatures = [ "big-parallel" "benchmark" "ca-derivations" ];
       }
       # Heavy-memory lane: the same builder under a second name, capped at 2
       # jobs. Lean proof derivations each run one process of 14 to 24 GiB, and
@@ -112,7 +113,7 @@ in
         systems = [ "x86_64-linux" ];
         maxJobs = 2;
         speedFactor = 20;
-        supportedFeatures = [ "heavy-mem" ];
+        supportedFeatures = [ "heavy-mem" "ca-derivations" ];
         mandatoryFeatures = [ "heavy-mem" ];
       }
     ];

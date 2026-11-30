@@ -160,14 +160,14 @@
         assert m.protocol == "ssh-ng";
         assert m.systems == [ "x86_64-linux" ];
         assert m.maxJobs == 16 && m.speedFactor == 20;
-        assert m.supportedFeatures == [ "big-parallel" "benchmark" ];
+        assert m.supportedFeatures == [ "big-parallel" "benchmark" "ca-derivations" ];
         assert !(builtins.elem "heavy-mem" m.supportedFeatures);
         # Heavy lane: 2 jobs, heavy-mem only. The mandatory feature keeps
         # untagged derivations off these slots.
         assert h.protocol == "ssh-ng";
         assert h.systems == [ "x86_64-linux" ];
         assert h.maxJobs == 2 && h.speedFactor == 20;
-        assert h.supportedFeatures == [ "heavy-mem" ];
+        assert h.supportedFeatures == [ "heavy-mem" "ca-derivations" ];
         assert h.mandatoryFeatures == [ "heavy-mem" ];
         assert sort (hosts on) == sort (hosts off ++ [ "nl1-builder" "nl1-builder-heavy" ]);
         assert !(builtins.elem "ssh-ng://nl1-builder" (subs on));
