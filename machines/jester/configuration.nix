@@ -169,29 +169,30 @@ in
 
   # Disk-full guard (2026-09-30): jester booted with root at 636G/830G used,
   # 77%, after a slow fill outran base.nix's daily GC/optimise schedule and
-  # 1 GiB min-free floor. Raise the reactive GC trigger well above the point
-  # a single build burst can outrun before the next scheduled run, run GC
-  # weekly (base.nix's 30d retention was too loose for jester's build
-  # volume), and optimise the store on every build instead of once a day so
-  # dedup keeps pace between GC runs. configurationLimit widened from
-  # base.nix's 3 to 10: /boot has 963M free of 1022M (6% used), so more
-  # generations cost nothing and give more rollback headroom.
+  # 1 GiB min-free floor. configurationLimit widened from base.nix's 3 to 10:
+  # /boot has 963M free of 1022M (6% used), so more generations cost nothing
+  # and give more rollback headroom.
   boot.loader.systemd-boot.configurationLimit = lib.mkForce 10;
 
-  nix.settings = {
-    min-free = lib.mkForce 5368709120;    # 5 GiB
-    max-free = lib.mkForce 21474836480;   # 20 GiB
-    auto-optimise-store = true;
-  };
+  # No reactive GC (2026-11-30): min-free above zero made nix-daemon run GC
+  # and auto-optimise inline when free space dipped, which stalled builds for
+  # hours behind the big-GC lock (2026-11-06: 19 min inside a unit ExecStart,
+  # API down for all of it). min-free = 0 disables that path; the scheduled
+  # timers below own space reclamation instead. Daily GC with 14d retention
+  # keeps enough for active work; root is 96% full with 40G free, so the
+  # schedule must run more often than the old weekly one. Dedup runs on the
+  # same daily cadence via nix-optimise rather than on every build.
+  nix.settings.min-free = lib.mkForce 0;
 
   nix.gc = {
     options = lib.mkForce "--delete-older-than 14d";
-    dates = lib.mkForce "weekly";
+    dates = lib.mkForce "daily";
   };
 
-  # auto-optimise-store already deduplicates on every build, so base.nix's
-  # persistent full-store nix-optimise timer is redundant I/O.
-  nix.optimise.automatic = lib.mkForce false;
+  nix.optimise = {
+    automatic = lib.mkForce true;
+    dates = lib.mkForce [ "daily" ];
+  };
   systemd.services.nix-gc.unitConfig.ConditionACPower = true;
 
   # Inode guard (2026-10-19): root (f2fs, fixed inode count) hit 100% of
