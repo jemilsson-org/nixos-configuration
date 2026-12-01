@@ -48,7 +48,11 @@ let
     IdentitiesOnly yes
     IdentityAgent none
     IdentityFile ${identity}
-    ProxyCommand ${pkgs.socat}/bin/socat - OPENSSL:${address}:443,snihost=${sni},commonname=${sni},verify=1,cafile=${config.security.pki.caBundle}
+    # TCP keepalives on the TLS tunnel: a dead NAT/firewall mapping surfaces
+    # as a socat EOF instead of a silent stall. A 15-minute idle timeout
+    # (-T 900) backstops the keepalives: socat then exits, the client ssh
+    # sees EOF, and nix fails or retries instead of hanging.
+    ProxyCommand ${pkgs.socat}/bin/socat -T 900 - OPENSSL:${address}:443,snihost=${sni},commonname=${sni},verify=1,cafile=${config.security.pki.caBundle},keepalive,keepidle=60,keepintvl=20,keepcnt=3
     ServerAliveInterval 15
     # A busy builder can stall past 30s, and one dropped connection fails every build queued on it.
     ServerAliveCountMax 6
