@@ -54,7 +54,7 @@
       "inputs": {
         "archify": "archify",
         "flake-utils": "flake-utils_3",
-        "nixpkgs": "nixpkgs_3"
+        "nixpkgs": "nixpkgs_4"
       },
       "locked": {
         "lastModified": 1790059435,
@@ -643,6 +643,26 @@
         "type": "github"
       }
     },
+    "niri-agent": {
+      "inputs": {
+        "nixpkgs": "nixpkgs_2"
+      },
+      "locked": {
+        "lastModified": 1796229929,
+        "narHash": "sha256-ToQ6+E9bZJPkNPH28T6+F+cOhhHnIbHq8cdav+WwADw=",
+        "ref": "feat/agent-seats",
+        "rev": "dc655249c8d4923a5ce0f644b3e8b1031b99e0de",
+        "shallow": true,
+        "type": "git",
+        "url": "file:///home/jonas/workspace/niri"
+      },
+      "original": {
+        "ref": "feat/agent-seats",
+        "shallow": true,
+        "type": "git",
+        "url": "file:///home/jonas/workspace/niri"
+      }
+    },
     "nixos-wsl": {
       "inputs": {
         "flake-compat": "flake-compat_2",
@@ -722,6 +742,22 @@
     },
     "nixpkgs_2": {
       "locked": {
+        "lastModified": 1785110946,
+        "narHash": "sha256-WWuWxmXKzGZWryswWlijP3Mjp6aGy4Ngmeil5nGMMjk=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "d3498f786f97ac0bded21b34bae0bf3809b45aa3",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixpkgs-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_3": {
+      "locked": {
         "lastModified": 1795258312,
         "narHash": "sha256-IEuDsf80ubivfpidbRsIm30HVo7PZIdZt1stRsbaY4Y=",
         "owner": "NixOS",
@@ -736,7 +772,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_3": {
+    "nixpkgs_4": {
       "locked": {
         "lastModified": 1788316716,
         "narHash": "sha256-bc7rSpXIdn9QWGNqfWcPZWOhEVF8NoeAZkWq0XWnf/k=",
@@ -752,7 +788,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_4": {
+    "nixpkgs_5": {
       "locked": {
         "lastModified": 1781074563,
         "narHash": "sha256-md8WlXOlfnIeHeOScMTTHFyf2d6iaTwPl2apR5EQ3P4=",
@@ -818,8 +854,9 @@
         "claude-code": "claude-code",
         "fafnir": "fafnir",
         "hyprland": "hyprland",
+        "niri-agent": "niri-agent",
         "nixos-wsl": "nixos-wsl",
-        "nixpkgs": "nixpkgs_2",
+        "nixpkgs": "nixpkgs_3",
         "nixpkgs-jemilsson": "nixpkgs-jemilsson",
         "nixpkgs-unstable": "nixpkgs-unstable",
         "papper": "papper",
@@ -891,7 +928,7 @@
         "archify-render": "archify-render",
         "crane": "crane_2",
         "flake-utils": "flake-utils_4",
-        "nixpkgs": "nixpkgs_4",
+        "nixpkgs": "nixpkgs_5",
         "rust-overlay": "rust-overlay_2"
       },
       "locked": {

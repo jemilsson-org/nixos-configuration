@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, niri-agent, ... }:
 
 let
   session-dpms = pkgs.writeShellScriptBin "session-dpms" ''
@@ -41,10 +41,11 @@ let
   '';
 in
 {
-  # Run Niri alongside Hyprland so ReGreet offers both sessions at login.
+  # Run our multi-seat Niri fork alongside Hyprland so ReGreet offers both sessions at login.
   # useNautilus = false keeps Dolphin + GTK file chooser (matches appearance.nix).
   programs.niri = {
     enable = true;
+    package = niri-agent.packages.${pkgs.stdenv.hostPlatform.system}.niri;
     useNautilus = false;
   };
 
@@ -58,6 +59,7 @@ in
   environment.systemPackages = [
     # Native XWayland support for Niri 25.08+ (auto-spawned on demand).
     pkgs.xwayland-satellite
+    niri-agent.packages.${pkgs.stdenv.hostPlatform.system}.niri-mcp
     session-dpms
     waybar-session-wrapper
   ];

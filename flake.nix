@@ -40,6 +40,12 @@
       url = "git+file:///home/jonas/workspace/papper?ref=master";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Local Niri fork with multi-seat agent IPC, golden-angle cursors, and niri-mcp
+    # (jester only, pending a remote). Keeps its own pinned nixpkgs so niri's
+    # upstream cargoLock/Smithay toolchain stays aligned with its flake.
+    niri-agent = {
+      url = "git+file:///home/jonas/workspace/niri?ref=feat/agent-seats&shallow=1";
+    };
     # bambu-studio = {
     #   url = "github:zhaofengli/nixpkgs/bambu-studio";
     # };
@@ -59,7 +65,7 @@
     */
   };
 
-  outputs = { self, nixpkgs, nixpkgs-unstable, nixpkgs-jemilsson, fafnir, syna, claude-code, hyprland, papper, nixos-wsl }: # , agenix, agenix-rekey }: # bambu-studio,
+  outputs = { self, nixpkgs, nixpkgs-unstable, nixpkgs-jemilsson, fafnir, syna, claude-code, hyprland, papper, niri-agent, nixos-wsl }: # , agenix, agenix-rekey }: # bambu-studio,
     let
       system = "x86_64-linux";
       overlay-unstable = final: prev: {
@@ -283,7 +289,7 @@
         };
 
         jester = nixpkgs.lib.nixosSystem {
-          specialArgs = { inherit hyprland papper; };
+          specialArgs = { inherit hyprland papper niri-agent; };
           modules = [
             ({ config, pkgs, ... }: { nixpkgs.hostPlatform = system; nixpkgs.overlays = [ overlay-unstable overlay-jemilsson ]; })
             fafnir.nixosModules.default
@@ -377,6 +383,8 @@
           waybarWrapper = findPkg "waybar-session-wrapper";
         in
         assert cfg.programs.niri.enable;
+        assert cfg.programs.niri.package == niri-agent.packages.${system}.niri;
+        assert builtins.elem niri-agent.packages.${system}.niri-mcp cfg.environment.systemPackages;
         assert cfg.programs.hyprland.enable;
         assert cfg.xdg.portal.config.niri."org.freedesktop.impl.portal.ScreenCast" == "gnome";
         assert cfg.xdg.portal.config.niri."org.freedesktop.impl.portal.Screenshot" == "gnome";
