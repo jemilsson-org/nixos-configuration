@@ -354,5 +354,75 @@
 
       checks.x86_64-linux.jester-slice-invariants = sliceEval;
 
+      # Hermetic check for Niri alongside Hyprland on jester (machines/jester/niri.nix):
+      # verifies NixOS module invariants (portals, dual-session fafnir binding,
+      # waybar drop-in) plus shellcheck and behavioral tests for session-dpms and
+      # waybar-session-wrapper. Run: nix build .#checks.x86_64-linux.jester-niri-session
+      checks.x86_64-linux.jester-niri-session =
+        let
+          lib = nixpkgs.lib;
+          cfg = self.nixosConfigurations.jester.config;
+          findPkg = name: builtins.head (builtins.filter (p: (p.name or "") == name) cfg.environment.systemPackages);
+          sessionDpms = findPkg "session-dpms";
+          waybarWrapper = findPkg "waybar-session-wrapper";
+        in
+        assert cfg.programs.niri.enable;
+        assert cfg.programs.hyprland.enable;
+        assert cfg.xdg.portal.config.niri."org.freedesktop.impl.portal.ScreenCast" == "gnome";
+        assert cfg.xdg.portal.config.niri."org.freedesktop.impl.portal.Screenshot" == "gnome";
+        assert cfg.xdg.portal.config.common."org.freedesktop.impl.portal.ScreenCast" == "hyprland";
+        assert builtins.elem "hyprland-session.target" cfg.systemd.user.services.fafnir.wantedBy;
+        assert builtins.elem "niri.service" cfg.systemd.user.services.fafnir.wantedBy;
+        assert builtins.elem "hyprland-session.target" cfg.systemd.user.services.fafnir-passkey.wantedBy;
+        assert builtins.elem "niri.service" cfg.systemd.user.services.fafnir-passkey.wantedBy;
+        pkgs.runCommand "jester-niri-session-test"
+          { nativeBuildInputs = [ pkgs.bash pkgs.shellcheck ]; } ''
+          set -euo pipefail
+          shellcheck -s bash ${sessionDpms}/bin/session-dpms
+          shellcheck -s bash ${waybarWrapper}/bin/waybar-session-wrapper
+
+          fakebin=$(mktemp -d)
+          cat > "$fakebin/fake-niri" <<'EOF'
+#!${pkgs.bash}/bin/bash
+printf 'niri:%s\n' "$*"
+EOF
+          cat > "$fakebin/fake-hyprctl" <<'EOF'
+#!${pkgs.bash}/bin/bash
+printf 'hyprctl:%s\n' "$*"
+EOF
+          cat > "$fakebin/fake-waybar" <<'EOF'
+#!${pkgs.bash}/bin/bash
+printf 'waybar:%s\n' "$*"
+EOF
+          chmod +x "$fakebin"/fake-*
+
+          # session-dpms under Niri vs Hyprland
+          got=$(NIRI_SOCKET=/tmp/niri.sock NIRI_BIN="$fakebin/fake-niri" HYPRCTL_BIN="$fakebin/fake-hyprctl" ${sessionDpms}/bin/session-dpms off)
+          [ "$got" = "niri:msg action power-off-monitors" ]
+          got=$(NIRI_SOCKET=/tmp/niri.sock NIRI_BIN="$fakebin/fake-niri" HYPRCTL_BIN="$fakebin/fake-hyprctl" ${sessionDpms}/bin/session-dpms on)
+          [ "$got" = "niri:msg action power-on-monitors" ]
+          got=$(NIRI_SOCKET= NIRI_BIN="$fakebin/fake-niri" HYPRCTL_BIN="$fakebin/fake-hyprctl" ${sessionDpms}/bin/session-dpms off)
+          [ "$got" = "hyprctl:dispatch dpms off" ]
+          got=$(NIRI_SOCKET= NIRI_BIN="$fakebin/fake-niri" HYPRCTL_BIN="$fakebin/fake-hyprctl" ${sessionDpms}/bin/session-dpms on)
+          [ "$got" = "hyprctl:dispatch dpms on" ]
+          if NIRI_BIN="$fakebin/fake-niri" HYPRCTL_BIN="$fakebin/fake-hyprctl" ${sessionDpms}/bin/session-dpms bogus 2>/dev/null; then
+            echo "expected non-zero exit on invalid arg" >&2
+            exit 1
+          fi
+
+          # waybar-session-wrapper under Niri (with and without config-niri.jsonc) vs Hyprland
+          cfgdir=$(mktemp -d)
+          got=$(NIRI_SOCKET=/tmp/niri.sock XDG_CONFIG_HOME="$cfgdir" WAYBAR_BIN="$fakebin/fake-waybar" ${waybarWrapper}/bin/waybar-session-wrapper --bar main)
+          [ "$got" = "waybar:--bar main" ]
+          mkdir -p "$cfgdir/waybar"
+          touch "$cfgdir/waybar/config-niri.jsonc"
+          got=$(NIRI_SOCKET=/tmp/niri.sock XDG_CONFIG_HOME="$cfgdir" WAYBAR_BIN="$fakebin/fake-waybar" ${waybarWrapper}/bin/waybar-session-wrapper --bar main)
+          [ "$got" = "waybar:-c $cfgdir/waybar/config-niri.jsonc --bar main" ]
+          got=$(NIRI_SOCKET= XDG_CONFIG_HOME="$cfgdir" WAYBAR_BIN="$fakebin/fake-waybar" ${waybarWrapper}/bin/waybar-session-wrapper --bar main)
+          [ "$got" = "waybar:--bar main" ]
+
+          touch "$out"
+        '';
+
     };
 }

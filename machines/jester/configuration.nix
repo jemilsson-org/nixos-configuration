@@ -72,6 +72,7 @@ in
     ./pi-lens.nix
     ./nix-retry.nix
     ./iwlwifi-watchdog.nix
+    ./niri.nix
     ../../config/mx-debounce.nix
 
   ];
@@ -1293,18 +1294,18 @@ in
 
   # The module defaults to graphical-session.target, but WAYLAND_DISPLAY
   # is only imported into systemd's environment by the Hyprland exec-once
-  # that starts hyprland-session.target. Binding to that target ensures
-  # fafnir-prompt can connect to the compositor.
+  # (hyprland-session.target) or by niri --session (niri.service Type=notify).
+  # Binding to both keeps fafnir-prompt working in either session.
   systemd.user.services.fafnir = {
-    unitConfig.After  = lib.mkForce [ "fafnir-openpgp.service" "hyprland-session.target" ];
+    unitConfig.After  = lib.mkForce [ "fafnir-openpgp.service" "hyprland-session.target" "niri.service" ];
     unitConfig.Wants  = lib.mkForce [ "fafnir-openpgp.service" ];
-    unitConfig.PartOf = lib.mkForce [ "hyprland-session.target" ];
-    wantedBy          = lib.mkForce [ "hyprland-session.target" ];
+    unitConfig.PartOf = lib.mkForce [ "hyprland-session.target" "niri.service" ];
+    wantedBy          = lib.mkForce [ "hyprland-session.target" "niri.service" ];
   };
   systemd.user.services.fafnir-passkey = {
-    unitConfig.After  = lib.mkForce [ "fafnir.service" "hyprland-session.target" ];
-    unitConfig.PartOf = lib.mkForce [ "hyprland-session.target" ];
-    wantedBy          = lib.mkForce [ "hyprland-session.target" ];
+    unitConfig.After  = lib.mkForce [ "fafnir.service" "hyprland-session.target" "niri.service" ];
+    unitConfig.PartOf = lib.mkForce [ "hyprland-session.target" "niri.service" ];
+    wantedBy          = lib.mkForce [ "hyprland-session.target" "niri.service" ];
   };
 
   # fafnir-secret-service owns org.freedesktop.secrets on jester,
