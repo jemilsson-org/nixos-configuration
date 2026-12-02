@@ -51,6 +51,10 @@
     freebuds-app = {
       url = "git+file:///home/jonas/workspace/freebuds-app?ref=master";
     };
+    # Local clean-room pure-Rust L2HC 1.0/2.0 encoder (jester PipeWire SPA plugin).
+    libl2hc-rs = {
+      url = "git+file:///home/jonas/workspace/libl2hc-rs?ref=master";
+    };
     # bambu-studio = {
     #   url = "github:zhaofengli/nixpkgs/bambu-studio";
     # };
@@ -70,7 +74,7 @@
     */
   };
 
-  outputs = { self, nixpkgs, nixpkgs-unstable, nixpkgs-jemilsson, fafnir, syna, claude-code, hyprland, papper, niri-agent, freebuds-app, nixos-wsl }: # , agenix, agenix-rekey }: # bambu-studio,
+  outputs = { self, nixpkgs, nixpkgs-unstable, nixpkgs-jemilsson, fafnir, syna, claude-code, hyprland, papper, niri-agent, freebuds-app, libl2hc-rs, nixos-wsl }: # , agenix, agenix-rekey }: # bambu-studio,
     let
       system = "x86_64-linux";
       overlay-unstable = final: prev: {
@@ -294,7 +298,7 @@
         };
 
         jester = nixpkgs.lib.nixosSystem {
-          specialArgs = { inherit hyprland papper niri-agent freebuds-app; };
+          specialArgs = { inherit hyprland papper niri-agent freebuds-app libl2hc-rs; };
           modules = [
             ({ config, pkgs, ... }: { nixpkgs.hostPlatform = system; nixpkgs.overlays = [ overlay-unstable overlay-jemilsson ]; })
             fafnir.nixosModules.default

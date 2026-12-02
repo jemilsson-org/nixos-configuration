@@ -1,4 +1,4 @@
-{ config, lib, pkgs, stdenv, hyprland, papper, ... }:
+{ config, lib, pkgs, stdenv, hyprland, papper, libl2hc-rs, ... }:
 let
   #containers = import ./containers/containers.nix { pkgs = pkgs; config = config; stdenv = stdenv; };
   #cardano-node = removed - no longer needed
@@ -572,15 +572,25 @@ in
     # overlayfs; upstream tests, not our code - skip for this override.
     doCheck = false;
   });
-  # PipeWire HFP mSBC wideband mic fix for HUAWEI FreeBuds 6:
+  # PipeWire HFP mSBC wideband mic fix + clean-room L2HC A2DP codec for HUAWEI FreeBuds 6:
   # 1. Defer unsolicited "+BCS: 2" at AT+CMER (SLC completion) via new
   #    hfp-initial-codec-setup quirk; negotiate mSBC on demand when
   #    headset-head-unit is activated.
   # 2. Cherry-pick upstream commit 710136cc rejecting AT+BCC during active
   #    SCO setup or codec switch.
+  # 3. Build libspa-codec-bluez5-l2hc.so linked against pure-Rust libl2hc-rs.
   # Override only services.pipewire + wireplumber so unrelated packages do not rebuild.
   services.pipewire.package = pkgs.pipewire.overrideAttrs (old: {
-    patches = (old.patches or [ ]) ++ [ ./pipewire-freebuds-hfp-msbc.patch ];
+    patches = (old.patches or [ ]) ++ [
+      ./pipewire-freebuds-hfp-msbc.patch
+      ./pipewire-a2dp-l2hc.patch
+    ];
+    buildInputs = (old.buildInputs or [ ]) ++ [
+      libl2hc-rs.packages.${pkgs.stdenv.hostPlatform.system}.libl2hc.lib
+    ];
+    mesonFlags = (old.mesonFlags or [ ]) ++ [
+      "-Dbluez5-codec-l2hc=enabled"
+    ];
   });
   services.pipewire.wireplumber.package = pkgs.wireplumber.override {
     pipewire = config.services.pipewire.package;

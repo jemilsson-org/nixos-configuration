@@ -1,0 +1,1157 @@
+diff --git a/meson_options.txt b/meson_options.txt
+index 206d686..5022bdc 100644
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -133,6 +133,10 @@ option('bluez5-codec-ldac-dec',
+         description: 'Enable LDAC Sony open source codec decoding',
+         type: 'feature',
+         value: 'auto')
++option('bluez5-codec-l2hc',
++        description: 'Enable L2HC open source codec implementation',
++        type: 'feature',
++        value: 'auto')
+ option('bluez5-codec-aac',
+         description: 'Enable Fraunhofer FDK AAC open source codec implementation',
+         type: 'feature',
+diff --git a/spa/include/spa/param/bluetooth/audio.h b/spa/include/spa/param/bluetooth/audio.h
+index 34b45e2..f63bce1 100644
+--- a/spa/include/spa/param/bluetooth/audio.h
++++ b/spa/include/spa/param/bluetooth/audio.h
+@@ -36,6 +36,7 @@ enum spa_bluetooth_audio_codec {
+ 	SPA_BLUETOOTH_AUDIO_CODEC_OPUS_05_DUPLEX,
+ 	SPA_BLUETOOTH_AUDIO_CODEC_OPUS_05_PRO,
+ 	SPA_BLUETOOTH_AUDIO_CODEC_OPUS_G,
++	SPA_BLUETOOTH_AUDIO_CODEC_L2HC,
+ 
+ 	/* HFP */
+ 	SPA_BLUETOOTH_AUDIO_CODEC_CVSD = 0x100,
+diff --git a/spa/include/spa/param/bluetooth/type-info.h b/spa/include/spa/param/bluetooth/type-info.h
+index 7bf1da5..18b0b10 100644
+--- a/spa/include/spa/param/bluetooth/type-info.h
++++ b/spa/include/spa/param/bluetooth/type-info.h
+@@ -40,6 +40,7 @@ static const struct spa_type_info spa_type_bluetooth_audio_codec[] = {
+ 	{ SPA_BLUETOOTH_AUDIO_CODEC_OPUS_05_DUPLEX, SPA_TYPE_Int, SPA_TYPE_INFO_BLUETOOTH_AUDIO_CODEC_BASE "opus_05_duplex", NULL },
+ 	{ SPA_BLUETOOTH_AUDIO_CODEC_OPUS_05_PRO, SPA_TYPE_Int, SPA_TYPE_INFO_BLUETOOTH_AUDIO_CODEC_BASE "opus_05_pro", NULL },
+ 	{ SPA_BLUETOOTH_AUDIO_CODEC_OPUS_G, SPA_TYPE_Int, SPA_TYPE_INFO_BLUETOOTH_AUDIO_CODEC_BASE "opus_g", NULL },
++	{ SPA_BLUETOOTH_AUDIO_CODEC_L2HC, SPA_TYPE_Int, SPA_TYPE_INFO_BLUETOOTH_AUDIO_CODEC_BASE "l2hc", NULL },
+ 
+ 	{ SPA_BLUETOOTH_AUDIO_CODEC_CVSD, SPA_TYPE_Int, SPA_TYPE_INFO_BLUETOOTH_AUDIO_CODEC_BASE "cvsd", NULL },
+ 	{ SPA_BLUETOOTH_AUDIO_CODEC_MSBC, SPA_TYPE_Int, SPA_TYPE_INFO_BLUETOOTH_AUDIO_CODEC_BASE "msbc", NULL },
+diff --git a/spa/meson.build b/spa/meson.build
+index f8acaec..1cee366 100644
+--- a/spa/meson.build
++++ b/spa/meson.build
+@@ -94,6 +94,16 @@ if get_option('spa-plugins').allowed()
+     endif
+     summary({'LDAC DEC': ldac_dec_dep.found()}, bool_yn: true, section: 'Bluetooth audio codecs')
+ 
++    if get_option('bluez5-codec-l2hc').allowed()
++      l2hc_dep = dependency('l2hc', required : false)
++      if not l2hc_dep.found()
++        l2hc_dep = cc.find_library('l2hc', has_headers: ['l2hc.h'], required : get_option('bluez5-codec-l2hc'))
++      endif
++    else
++      l2hc_dep = dependency('', required: false)
++    endif
++    summary({'L2HC': l2hc_dep.found()}, bool_yn: true, section: 'Bluetooth audio codecs')
++
+     aptx_dep = dependency('libfreeaptx', required : get_option('bluez5-codec-aptx'))
+     summary({'aptX': aptx_dep.found()}, bool_yn: true, section: 'Bluetooth audio codecs')
+     fdk_aac_dep = dependency('fdk-aac', required : get_option('bluez5-codec-aac'))
+diff --git a/spa/plugins/bluez5/a2dp-codec-caps.h b/spa/plugins/bluez5/a2dp-codec-caps.h
+index b58e336..f35cd83 100644
+--- a/spa/plugins/bluez5/a2dp-codec-caps.h
++++ b/spa/plugins/bluez5/a2dp-codec-caps.h
+@@ -194,6 +194,41 @@
+ #define LDAC_SAMPLING_FREQ_176400	0x02
+ #define LDAC_SAMPLING_FREQ_192000	0x01
+ 
++#ifndef L2HC_VENDOR_ID
++#define L2HC_VENDOR_ID			0x0000027Du
++#endif
++#ifndef L2HC_CODEC_ID
++#define L2HC_CODEC_ID			0x4C35u
++#endif
++
++#define L2HC_BITS_PER_SAMPLE_16		0x01
++#define L2HC_BITS_PER_SAMPLE_24		0x02
++#define L2HC_BITS_PER_SAMPLE_32		0x04
++#define L2HC_BITS_PER_SAMPLE_MASK	0x07
++
++#define L2HC_SAMPLING_FREQ_32000	0x01
++#define L2HC_SAMPLING_FREQ_44100	0x02
++#define L2HC_SAMPLING_FREQ_48000	0x04
++#define L2HC_SAMPLING_FREQ_88200	0x08
++#define L2HC_SAMPLING_FREQ_96000	0x10
++#define L2HC_SAMPLING_FREQ_192000	0x20
++
++#define L2HC_BITRATE_HI_320		0x01
++#define L2HC_BITRATE_HI_480		0x02
++#define L2HC_BITRATE_HI_640		0x04
++#define L2HC_BITRATE_HI_960		0x08
++#define L2HC_BITRATE_HI_MASK		0x0f
++
++#define L2HC_BITRATE_LO_96		0x10
++#define L2HC_BITRATE_LO_128		0x20
++#define L2HC_BITRATE_LO_192		0x40
++#define L2HC_BITRATE_LO_256		0x80
++#define L2HC_BITRATE_LO_MASK		0xf0
++
++#define L2HC_CHANNEL_MODE_MONO		0x01
++#define L2HC_CHANNEL_MODE_STEREO	0x02
++#define L2HC_CHANNEL_MODE_MASK		0x03
++
+ #define FASTSTREAM_VENDOR_ID            0x0000000a
+ #define FASTSTREAM_CODEC_ID             0x0001
+ 
+@@ -318,6 +353,14 @@ typedef struct {
+ 	uint8_t channel_mode;
+ } __attribute__ ((packed)) a2dp_ldac_t;
+ 
++typedef struct {
++	a2dp_vendor_codec_t info;
++	uint8_t bits_per_sample;
++	uint8_t sample_rate;
++	uint8_t bitrate_hi;
++	uint8_t bitrate_lo_ch;
++} __attribute__ ((packed)) a2dp_l2hc_t;
++
+ #if __BYTE_ORDER == __LITTLE_ENDIAN
+ 
+ typedef struct {
+diff --git a/spa/plugins/bluez5/a2dp-codec-l2hc.c b/spa/plugins/bluez5/a2dp-codec-l2hc.c
+new file mode 100644
+index 0000000..8ebe895
+--- /dev/null
++++ b/spa/plugins/bluez5/a2dp-codec-l2hc.c
+@@ -0,0 +1,989 @@
++/* Spa A2DP L2HC codec */
++/* SPDX-FileCopyrightText: Copyright © 2026 PipeWire contributors */
++/* SPDX-License-Identifier: MIT */
++
++#include <unistd.h>
++#include <stddef.h>
++#include <stdlib.h>
++#include <string.h>
++#include <errno.h>
++#include <arpa/inet.h>
++
++#include <spa/utils/string.h>
++#include <spa/utils/dict.h>
++#include <spa/pod/parser.h>
++#include <spa/param/props.h>
++#include <spa/param/audio/format.h>
++
++#include <l2hc.h>
++
++#include "rtp.h"
++#include "media-codecs.h"
++
++#define L2HC_QUALITY_AUTO		(-1)
++#define L2HC_DEFAULT_AUTO_MAX_KBPS	640
++
++#define L2HC_MAX_MTU			0x0FF0u
++#define L2HC_ABR_MAX_PACKET_NBYTES	1280u
++#define L2HC_ABR_SOCK_BUFFER_SIZE	(6u * L2HC_ABR_MAX_PACKET_NBYTES)
++#define L2HC_ABR_COOLDOWN_PACKETS	25u
++#define L2HC_ABR_CLEAN_PACKETS_UP	200u
++
++static struct spa_log *log_;
++
++struct rtp_payload_l2hc {
++	uint8_t frame_count;
++} __attribute__ ((packed));
++
++struct props {
++	int quality;
++};
++
++struct impl {
++	l2hc_encoder_t *enc;
++	l2hc_param_t param;
++
++	bool enable_abr;
++	uint32_t allowed_bitrates;
++	int bitrate_idx;
++	uint32_t abr_cooldown;
++	uint32_t abr_clean_count;
++
++	struct rtp_header *header;
++	struct rtp_payload_l2hc *payload;
++
++	size_t mtu;
++	size_t packet_size;
++	int codesize;
++};
++
++static const struct {
++	int16_t kbps;
++	uint8_t hi_mask;
++	uint8_t lo_mask;
++} l2hc_bitrates[] = {
++	{  96, 0,                   L2HC_BITRATE_LO_96  },
++	{ 128, 0,                   L2HC_BITRATE_LO_128 },
++	{ 192, 0,                   L2HC_BITRATE_LO_192 },
++	{ 256, 0,                   L2HC_BITRATE_LO_256 },
++	{ 320, L2HC_BITRATE_HI_320, 0                   },
++	{ 480, L2HC_BITRATE_HI_480, 0                   },
++	{ 640, L2HC_BITRATE_HI_640, 0                   },
++	{ 960, L2HC_BITRATE_HI_960, 0                   },
++};
++
++static const struct media_codec_config l2hc_bits[] = {
++	{ L2HC_BITS_PER_SAMPLE_24, 24, 2 },
++	{ L2HC_BITS_PER_SAMPLE_16, 16, 1 },
++	{ L2HC_BITS_PER_SAMPLE_32, 32, 0 },
++};
++
++static const struct media_codec_config l2hc_frequencies[] = {
++	{ L2HC_SAMPLING_FREQ_48000, 48000, 3 },
++	{ L2HC_SAMPLING_FREQ_96000, 96000, 2 },
++	{ L2HC_SAMPLING_FREQ_44100, 44100, 1 },
++	{ L2HC_SAMPLING_FREQ_88200, 88200, 0 },
++};
++
++static const struct media_codec_config l2hc_channel_modes[] = {
++	{ L2HC_CHANNEL_MODE_STEREO, 2, 1 },
++	{ L2HC_CHANNEL_MODE_MONO,   1, 0 },
++};
++
++static size_t l2hc_calc_frame_bytes(int32_t sample_rate, int16_t frame_samples, int16_t bitrate_kbps)
++{
++	uint64_t total_bits = ((uint64_t)frame_samples * 1000u * (uint64_t)bitrate_kbps) / (uint64_t)sample_rate;
++	return (size_t)(total_bits / 8u);
++}
++
++static int codec_fill_caps(const struct media_codec *codec SPA_UNUSED,
++		uint32_t flags SPA_UNUSED,
++		const struct spa_dict *settings SPA_UNUSED,
++		uint8_t caps[A2DP_MAX_CAPS_SIZE])
++{
++	static const a2dp_l2hc_t a2dp_l2hc = {
++		.info.vendor_id = L2HC_VENDOR_ID,
++		.info.codec_id = L2HC_CODEC_ID,
++		.bits_per_sample = L2HC_BITS_PER_SAMPLE_16 |
++			L2HC_BITS_PER_SAMPLE_24,
++		.sample_rate = L2HC_SAMPLING_FREQ_44100 |
++			L2HC_SAMPLING_FREQ_48000 |
++			L2HC_SAMPLING_FREQ_96000,
++		.bitrate_hi = L2HC_BITRATE_HI_320 |
++			L2HC_BITRATE_HI_480 |
++			L2HC_BITRATE_HI_640 |
++			L2HC_BITRATE_HI_960,
++		.bitrate_lo_ch = L2HC_BITRATE_LO_96 |
++			L2HC_BITRATE_LO_128 |
++			L2HC_BITRATE_LO_192 |
++			L2HC_BITRATE_LO_256 |
++			L2HC_CHANNEL_MODE_MONO |
++			L2HC_CHANNEL_MODE_STEREO,
++	};
++
++	memcpy(caps, &a2dp_l2hc, sizeof(a2dp_l2hc));
++	return sizeof(a2dp_l2hc);
++}
++
++static int codec_select_config(const struct media_codec *codec,
++		uint32_t flags SPA_UNUSED,
++		const void *caps, size_t caps_size,
++		const struct media_codec_audio_info *info,
++		const struct spa_dict *settings SPA_UNUSED,
++		uint8_t config[A2DP_MAX_CAPS_SIZE],
++		void **config_data SPA_UNUSED)
++{
++	a2dp_l2hc_t conf;
++	uint8_t br_hi, br_lo, ch_cap, ch;
++	int i;
++
++	if (caps_size < sizeof(conf))
++		return -EINVAL;
++
++	memcpy(&conf, caps, sizeof(conf));
++
++	if (codec->vendor.vendor_id != conf.info.vendor_id ||
++	    codec->vendor.codec_id != conf.info.codec_id)
++		return -ENOTSUP;
++
++	if ((i = media_codec_select_config(l2hc_bits,
++					   SPA_N_ELEMENTS(l2hc_bits),
++					   conf.bits_per_sample & L2HC_BITS_PER_SAMPLE_MASK,
++					   24)) < 0)
++		return -ENOTSUP;
++	conf.bits_per_sample = l2hc_bits[i].config;
++
++	if ((i = media_codec_select_config(l2hc_frequencies,
++					   SPA_N_ELEMENTS(l2hc_frequencies),
++					   conf.sample_rate,
++					   info ? (int)info->rate : A2DP_CODEC_DEFAULT_RATE)) < 0)
++		return -ENOTSUP;
++	conf.sample_rate = l2hc_frequencies[i].config;
++
++	br_hi = conf.bitrate_hi & L2HC_BITRATE_HI_MASK;
++	br_lo = conf.bitrate_lo_ch & L2HC_BITRATE_LO_MASK;
++	if (br_hi == 0 && br_lo == 0)
++		return -ENOTSUP;
++
++	ch_cap = conf.bitrate_lo_ch & L2HC_CHANNEL_MODE_MASK;
++	if (ch_cap != 0) {
++		if ((i = media_codec_select_config(l2hc_channel_modes,
++						   SPA_N_ELEMENTS(l2hc_channel_modes),
++						   ch_cap,
++						   info ? (int)info->channels : A2DP_CODEC_DEFAULT_CHANNELS)) < 0)
++			return -ENOTSUP;
++		ch = l2hc_channel_modes[i].config;
++	} else {
++		/* Some L2HC sinks leave the low 2 bits as 0 for default stereo 10 ms framing. */
++		ch = 0;
++	}
++
++	conf.bitrate_hi = br_hi;
++	conf.bitrate_lo_ch = br_lo | ch;
++
++	memcpy(config, &conf, sizeof(conf));
++	return sizeof(conf);
++}
++
++static int codec_caps_preference_cmp(const struct media_codec *codec,
++		uint32_t flags, const void *caps1, size_t caps1_size,
++		const void *caps2, size_t caps2_size,
++		const struct media_codec_audio_info *info,
++		const struct spa_dict *global_settings)
++{
++	a2dp_l2hc_t conf1, conf2;
++	a2dp_l2hc_t *conf;
++	int res1, res2;
++	int a, b;
++
++	res1 = codec->select_config(codec, flags, caps1, caps1_size, info, global_settings, (uint8_t *)&conf1, NULL);
++	res2 = codec->select_config(codec, flags, caps2, caps2_size, info, global_settings, (uint8_t *)&conf2, NULL);
++
++#define PREFER_EXPR(expr)			\
++	do {					\
++		conf = &conf1;			\
++		a = (expr);			\
++		conf = &conf2;			\
++		b = (expr);			\
++		if (a != b)			\
++			return b - a;		\
++	} while (0)
++
++#define PREFER_BOOL(expr)	PREFER_EXPR((expr) ? 1 : 0)
++
++	a = (res1 > 0 && (size_t)res1 == sizeof(a2dp_l2hc_t)) ? 1 : 0;
++	b = (res2 > 0 && (size_t)res2 == sizeof(a2dp_l2hc_t)) ? 1 : 0;
++	if (!a || !b)
++		return b - a;
++
++	PREFER_BOOL((conf->bitrate_lo_ch & L2HC_CHANNEL_MODE_MASK) != L2HC_CHANNEL_MODE_MONO);
++	PREFER_BOOL(conf->bits_per_sample & L2HC_BITS_PER_SAMPLE_24);
++	PREFER_BOOL(conf->sample_rate & (L2HC_SAMPLING_FREQ_48000 | L2HC_SAMPLING_FREQ_96000));
++	PREFER_BOOL(conf->sample_rate & L2HC_SAMPLING_FREQ_96000);
++	PREFER_EXPR(conf->bitrate_hi & L2HC_BITRATE_HI_MASK);
++	PREFER_EXPR(conf->bitrate_lo_ch & L2HC_BITRATE_LO_MASK);
++
++	return 0;
++
++#undef PREFER_EXPR
++#undef PREFER_BOOL
++}
++
++static int codec_validate_config(const struct media_codec *codec,
++		uint32_t flags SPA_UNUSED,
++		const void *caps, size_t caps_size,
++		struct spa_audio_info *info)
++{
++	a2dp_l2hc_t conf;
++
++	if (caps == NULL || caps_size < sizeof(conf))
++		return -EINVAL;
++
++	memcpy(&conf, caps, sizeof(conf));
++
++	if (codec->vendor.vendor_id != conf.info.vendor_id ||
++	    codec->vendor.codec_id != conf.info.codec_id)
++		return -EINVAL;
++
++	if ((conf.bitrate_hi & L2HC_BITRATE_HI_MASK) == 0 &&
++	    (conf.bitrate_lo_ch & L2HC_BITRATE_LO_MASK) == 0)
++		return -EINVAL;
++
++	spa_zero(*info);
++	info->media_type = SPA_MEDIA_TYPE_audio;
++	info->media_subtype = SPA_MEDIA_SUBTYPE_raw;
++
++	switch (conf.bits_per_sample & L2HC_BITS_PER_SAMPLE_MASK) {
++	case L2HC_BITS_PER_SAMPLE_24:
++		info->info.raw.format = SPA_AUDIO_FORMAT_S24;
++		break;
++	case L2HC_BITS_PER_SAMPLE_16:
++		info->info.raw.format = SPA_AUDIO_FORMAT_S16;
++		break;
++	case L2HC_BITS_PER_SAMPLE_32:
++		info->info.raw.format = SPA_AUDIO_FORMAT_S32;
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	switch (conf.sample_rate) {
++	case L2HC_SAMPLING_FREQ_44100:
++		info->info.raw.rate = 44100;
++		break;
++	case L2HC_SAMPLING_FREQ_48000:
++		info->info.raw.rate = 48000;
++		break;
++	case L2HC_SAMPLING_FREQ_88200:
++		info->info.raw.rate = 88200;
++		break;
++	case L2HC_SAMPLING_FREQ_96000:
++		info->info.raw.rate = 96000;
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	switch (conf.bitrate_lo_ch & L2HC_CHANNEL_MODE_MASK) {
++	case L2HC_CHANNEL_MODE_MONO:
++		info->info.raw.channels = 1;
++		info->info.raw.position[0] = SPA_AUDIO_CHANNEL_MONO;
++		break;
++	case L2HC_CHANNEL_MODE_STEREO:
++	case 0:
++		info->info.raw.channels = 2;
++		info->info.raw.position[0] = SPA_AUDIO_CHANNEL_FL;
++		info->info.raw.position[1] = SPA_AUDIO_CHANNEL_FR;
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
++static int codec_enum_config(const struct media_codec *codec,
++		uint32_t flags SPA_UNUSED,
++		const void *caps, size_t caps_size, uint32_t id, uint32_t idx,
++		struct spa_pod_builder *b, struct spa_pod **param)
++{
++	a2dp_l2hc_t conf;
++	struct spa_pod_frame f[2];
++	struct spa_pod_choice *choice;
++	uint32_t position[2];
++	uint32_t i;
++	uint8_t ch;
++
++	if (caps_size < sizeof(conf))
++		return -EINVAL;
++
++	memcpy(&conf, caps, sizeof(conf));
++
++	if (codec->vendor.vendor_id != conf.info.vendor_id ||
++	    codec->vendor.codec_id != conf.info.codec_id)
++		return -EINVAL;
++
++	if (idx > 0)
++		return 0;
++
++	spa_pod_builder_push_object(b, &f[0], SPA_TYPE_OBJECT_Format, id);
++	spa_pod_builder_add(b,
++			SPA_FORMAT_mediaType,      SPA_POD_Id(SPA_MEDIA_TYPE_audio),
++			SPA_FORMAT_mediaSubtype,   SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
++			0);
++
++	spa_pod_builder_prop(b, SPA_FORMAT_AUDIO_format, 0);
++	spa_pod_builder_push_choice(b, &f[1], SPA_CHOICE_None, 0);
++	choice = (struct spa_pod_choice *)spa_pod_builder_frame(b, &f[1]);
++	i = 0;
++	if (conf.bits_per_sample & L2HC_BITS_PER_SAMPLE_24) {
++		if (i++ == 0)
++			spa_pod_builder_id(b, SPA_AUDIO_FORMAT_S24);
++		spa_pod_builder_id(b, SPA_AUDIO_FORMAT_S24);
++	}
++	if (conf.bits_per_sample & L2HC_BITS_PER_SAMPLE_16) {
++		if (i++ == 0)
++			spa_pod_builder_id(b, SPA_AUDIO_FORMAT_S16);
++		spa_pod_builder_id(b, SPA_AUDIO_FORMAT_S16);
++	}
++	if (conf.bits_per_sample & L2HC_BITS_PER_SAMPLE_32) {
++		if (i++ == 0)
++			spa_pod_builder_id(b, SPA_AUDIO_FORMAT_S32);
++		spa_pod_builder_id(b, SPA_AUDIO_FORMAT_S32);
++	}
++	if (i > 1)
++		choice->body.type = SPA_CHOICE_Enum;
++	spa_pod_builder_pop(b, &f[1]);
++	if (i == 0)
++		return -EINVAL;
++
++	spa_pod_builder_prop(b, SPA_FORMAT_AUDIO_rate, 0);
++	spa_pod_builder_push_choice(b, &f[1], SPA_CHOICE_None, 0);
++	choice = (struct spa_pod_choice *)spa_pod_builder_frame(b, &f[1]);
++	i = 0;
++	if (conf.sample_rate & L2HC_SAMPLING_FREQ_48000) {
++		if (i++ == 0)
++			spa_pod_builder_int(b, 48000);
++		spa_pod_builder_int(b, 48000);
++	}
++	if (conf.sample_rate & L2HC_SAMPLING_FREQ_96000) {
++		if (i++ == 0)
++			spa_pod_builder_int(b, 96000);
++		spa_pod_builder_int(b, 96000);
++	}
++	if (conf.sample_rate & L2HC_SAMPLING_FREQ_44100) {
++		if (i++ == 0)
++			spa_pod_builder_int(b, 44100);
++		spa_pod_builder_int(b, 44100);
++	}
++	if (conf.sample_rate & L2HC_SAMPLING_FREQ_88200) {
++		if (i++ == 0)
++			spa_pod_builder_int(b, 88200);
++		spa_pod_builder_int(b, 88200);
++	}
++	if (i > 1)
++		choice->body.type = SPA_CHOICE_Enum;
++	spa_pod_builder_pop(b, &f[1]);
++	if (i == 0)
++		return -EINVAL;
++
++	ch = conf.bitrate_lo_ch & L2HC_CHANNEL_MODE_MASK;
++	if ((ch & L2HC_CHANNEL_MODE_MONO) && (ch & L2HC_CHANNEL_MODE_STEREO)) {
++		spa_pod_builder_add(b,
++				SPA_FORMAT_AUDIO_channels, SPA_POD_CHOICE_RANGE_Int(2, 1, 2),
++				0);
++	} else if (ch & L2HC_CHANNEL_MODE_MONO) {
++		position[0] = SPA_AUDIO_CHANNEL_MONO;
++		spa_pod_builder_add(b,
++				SPA_FORMAT_AUDIO_channels, SPA_POD_Int(1),
++				SPA_FORMAT_AUDIO_position, SPA_POD_Array(sizeof(uint32_t),
++					SPA_TYPE_Id, 1, position),
++				0);
++	} else {
++		position[0] = SPA_AUDIO_CHANNEL_FL;
++		position[1] = SPA_AUDIO_CHANNEL_FR;
++		spa_pod_builder_add(b,
++				SPA_FORMAT_AUDIO_channels, SPA_POD_Int(2),
++				SPA_FORMAT_AUDIO_position, SPA_POD_Array(sizeof(uint32_t),
++					SPA_TYPE_Id, 2, position),
++				0);
++	}
++
++	*param = spa_pod_builder_pop(b, &f[0]);
++	return *param == NULL ? -EIO : 1;
++}
++
++static int string_to_quality(const char *quality)
++{
++	int32_t val;
++	size_t i;
++
++	if (quality == NULL || spa_streq("auto", quality))
++		return L2HC_QUALITY_AUTO;
++	if (spa_streq("hq", quality))
++		return 960;
++	if (spa_streq("sq", quality))
++		return 640;
++	if (spa_streq("mq", quality))
++		return 320;
++
++	if (spa_atoi32(quality, &val, 10)) {
++		for (i = 0; i < SPA_N_ELEMENTS(l2hc_bitrates); ++i) {
++			if (l2hc_bitrates[i].kbps == val)
++				return val;
++		}
++	}
++
++	return L2HC_QUALITY_AUTO;
++}
++
++static bool is_valid_quality(int quality)
++{
++	size_t i;
++
++	if (quality == L2HC_QUALITY_AUTO)
++		return true;
++	for (i = 0; i < SPA_N_ELEMENTS(l2hc_bitrates); ++i) {
++		if (l2hc_bitrates[i].kbps == quality)
++			return true;
++	}
++	return false;
++}
++
++static void *codec_init_props(const struct media_codec *codec SPA_UNUSED,
++		uint32_t flags SPA_UNUSED, const struct spa_dict *settings)
++{
++	struct props *p = calloc(1, sizeof(struct props));
++	const char *str;
++
++	if (p == NULL)
++		return NULL;
++
++	str = settings ? spa_dict_lookup(settings, "bluez5.a2dp.l2hc.quality") : NULL;
++	p->quality = string_to_quality(str);
++	return p;
++}
++
++static void codec_clear_props(void *props)
++{
++	free(props);
++}
++
++static int codec_enum_props(void *props,
++		const struct spa_dict *settings SPA_UNUSED,
++		uint32_t id, uint32_t idx,
++		struct spa_pod_builder *b, struct spa_pod **param)
++{
++	struct props *p = props;
++	struct spa_pod_frame f[2];
++	size_t i;
++
++	switch (id) {
++	case SPA_PARAM_PropInfo:
++		switch (idx) {
++		case 0:
++			spa_pod_builder_push_object(b, &f[0], SPA_TYPE_OBJECT_PropInfo, id);
++			spa_pod_builder_prop(b, SPA_PROP_INFO_id, 0);
++			spa_pod_builder_id(b, SPA_PROP_quality);
++			spa_pod_builder_prop(b, SPA_PROP_INFO_description, 0);
++			spa_pod_builder_string(b, "L2HC quality");
++
++			spa_pod_builder_prop(b, SPA_PROP_INFO_type, 0);
++			spa_pod_builder_push_choice(b, &f[1], SPA_CHOICE_Enum, 0);
++			spa_pod_builder_int(b, p->quality);
++			spa_pod_builder_int(b, L2HC_QUALITY_AUTO);
++			for (i = SPA_N_ELEMENTS(l2hc_bitrates); i > 0; --i)
++				spa_pod_builder_int(b, l2hc_bitrates[i - 1].kbps);
++			spa_pod_builder_pop(b, &f[1]);
++
++			spa_pod_builder_prop(b, SPA_PROP_INFO_labels, 0);
++			spa_pod_builder_push_struct(b, &f[1]);
++			spa_pod_builder_int(b, L2HC_QUALITY_AUTO);
++			spa_pod_builder_string(b, "auto");
++			spa_pod_builder_int(b, 960);
++			spa_pod_builder_string(b, "960");
++			spa_pod_builder_int(b, 640);
++			spa_pod_builder_string(b, "640");
++			spa_pod_builder_int(b, 480);
++			spa_pod_builder_string(b, "480");
++			spa_pod_builder_int(b, 320);
++			spa_pod_builder_string(b, "320");
++			spa_pod_builder_int(b, 256);
++			spa_pod_builder_string(b, "256");
++			spa_pod_builder_int(b, 192);
++			spa_pod_builder_string(b, "192");
++			spa_pod_builder_int(b, 128);
++			spa_pod_builder_string(b, "128");
++			spa_pod_builder_int(b, 96);
++			spa_pod_builder_string(b, "96");
++			spa_pod_builder_pop(b, &f[1]);
++
++			*param = spa_pod_builder_pop(b, &f[0]);
++			break;
++		default:
++			return 0;
++		}
++		break;
++	case SPA_PARAM_Props:
++		switch (idx) {
++		case 0:
++			*param = spa_pod_builder_add_object(b,
++					SPA_TYPE_OBJECT_Props, id,
++					SPA_PROP_quality, SPA_POD_Int(p->quality));
++			break;
++		default:
++			return 0;
++		}
++		break;
++	default:
++		return -ENOENT;
++	}
++
++	return *param == NULL ? -EIO : 1;
++}
++
++static int codec_set_props(void *props, const struct spa_pod *param)
++{
++	struct props *p = props;
++	const int prev_quality = p->quality;
++
++	if (param == NULL) {
++		p->quality = L2HC_QUALITY_AUTO;
++	} else {
++		spa_pod_parse_object(param,
++				SPA_TYPE_OBJECT_Props, NULL,
++				SPA_PROP_quality, SPA_POD_OPT_Int(&p->quality));
++		if (!is_valid_quality(p->quality))
++			p->quality = prev_quality;
++	}
++
++	return prev_quality != p->quality;
++}
++
++static int l2hc_pick_bitrate_idx(uint32_t allowed_mask, int target_kbps)
++{
++	int best_le = -1;
++	int lowest = -1;
++	size_t i;
++
++	for (i = 0; i < SPA_N_ELEMENTS(l2hc_bitrates); ++i) {
++		if ((allowed_mask & (1u << i)) == 0)
++			continue;
++		if (lowest < 0)
++			lowest = (int)i;
++		if (l2hc_bitrates[i].kbps <= target_kbps)
++			best_le = (int)i;
++	}
++
++	return best_le >= 0 ? best_le : lowest;
++}
++
++static int l2hc_set_bitrate_idx(struct impl *this, int idx)
++{
++	l2hc_param_t next;
++	int32_t res;
++
++	if (idx < 0 || idx >= (int)SPA_N_ELEMENTS(l2hc_bitrates))
++		return -EINVAL;
++	if ((this->allowed_bitrates & (1u << idx)) == 0)
++		return -EINVAL;
++	if (idx == this->bitrate_idx)
++		return this->param.bitrate_kbps;
++
++	next = this->param;
++	next.bitrate_kbps = l2hc_bitrates[idx].kbps;
++
++	res = l2hc_encoder_set_param(this->enc, &next);
++	if (res != L2HC_OK) {
++		spa_log_warn(log_, "l2hc_encoder_set_param(%d kbps) failed: %d",
++				next.bitrate_kbps, res);
++		return -EINVAL;
++	}
++
++	this->param = next;
++	this->bitrate_idx = idx;
++	return this->param.bitrate_kbps;
++}
++
++static int l2hc_step_bitrate(struct impl *this, int dir)
++{
++	int i;
++
++	for (i = this->bitrate_idx + dir;
++	     i >= 0 && i < (int)SPA_N_ELEMENTS(l2hc_bitrates);
++	     i += dir) {
++		if (this->allowed_bitrates & (1u << i))
++			return l2hc_set_bitrate_idx(this, i);
++	}
++
++	return this->param.bitrate_kbps;
++}
++
++static int codec_reduce_bitpool(void *data)
++{
++	struct impl *this = data;
++
++	if (!this->enable_abr)
++		return this->param.bitrate_kbps;
++
++	this->abr_clean_count = 0;
++	return l2hc_step_bitrate(this, -1);
++}
++
++static int codec_increase_bitpool(void *data)
++{
++	struct impl *this = data;
++
++	if (!this->enable_abr)
++		return this->param.bitrate_kbps;
++
++	return l2hc_step_bitrate(this, +1);
++}
++
++static int codec_get_block_size(void *data)
++{
++	struct impl *this = data;
++	return this->codesize;
++}
++
++static void *codec_init(const struct media_codec *codec SPA_UNUSED,
++		uint32_t flags SPA_UNUSED,
++		void *config, size_t config_len,
++		const struct spa_audio_info *info,
++		void *props, size_t mtu)
++{
++	struct impl *this = NULL;
++	a2dp_l2hc_t conf;
++	struct props *p = props;
++	size_t header_size = sizeof(struct rtp_header) + sizeof(struct rtp_payload_l2hc);
++	int32_t rate, res;
++	uint16_t bits_per_sample;
++	int16_t channels, frame_samples;
++	size_t bytes_per_sample, i;
++	uint32_t allowed = 0;
++	int init_idx;
++
++	if (config == NULL || config_len < sizeof(conf) || info == NULL) {
++		res = -EINVAL;
++		goto error;
++	}
++	memcpy(&conf, config, sizeof(conf));
++
++	if (info->media_type != SPA_MEDIA_TYPE_audio ||
++	    info->media_subtype != SPA_MEDIA_SUBTYPE_raw) {
++		res = -EINVAL;
++		goto error;
++	}
++
++	switch (info->info.raw.format) {
++	case SPA_AUDIO_FORMAT_S16:
++		bits_per_sample = 16;
++		bytes_per_sample = 2;
++		break;
++	case SPA_AUDIO_FORMAT_S24:
++		bits_per_sample = 24;
++		bytes_per_sample = 3;
++		break;
++	case SPA_AUDIO_FORMAT_S32:
++		bits_per_sample = 32;
++		bytes_per_sample = 4;
++		break;
++	default:
++		res = -EINVAL;
++		goto error;
++	}
++
++	rate = (int32_t)info->info.raw.rate;
++	switch (rate) {
++	case 44100:
++	case 48000:
++		frame_samples = 480;
++		break;
++	case 88200:
++	case 96000:
++		frame_samples = 960;
++		break;
++	default:
++		res = -EINVAL;
++		goto error;
++	}
++
++	if (info->info.raw.channels != 1 && info->info.raw.channels != 2) {
++		res = -EINVAL;
++		goto error;
++	}
++	channels = (int16_t)info->info.raw.channels;
++
++	if (mtu <= header_size) {
++		res = -EINVAL;
++		goto error;
++	}
++
++	this = calloc(1, sizeof(struct impl));
++	if (this == NULL)
++		goto error_errno;
++
++	this->mtu = SPA_MIN(mtu, (size_t)L2HC_MAX_MTU);
++
++	for (i = 0; i < SPA_N_ELEMENTS(l2hc_bitrates); ++i) {
++		bool enabled = (conf.bitrate_hi & l2hc_bitrates[i].hi_mask) != 0 ||
++			(conf.bitrate_lo_ch & l2hc_bitrates[i].lo_mask) != 0;
++		int16_t kbps = l2hc_bitrates[i].kbps;
++		size_t frame_bytes;
++
++		if (!enabled)
++			continue;
++		if (kbps < 32 * channels || kbps > 498 * channels)
++			continue;
++		frame_bytes = l2hc_calc_frame_bytes(rate, frame_samples, kbps);
++		if (frame_bytes == 0 || frame_bytes > this->mtu - header_size ||
++		    frame_bytes > L2HC_MAX_FRAME_BYTES)
++			continue;
++
++		allowed |= (1u << i);
++	}
++
++	if (allowed == 0) {
++		res = -EINVAL;
++		goto error;
++	}
++
++	this->allowed_bitrates = allowed;
++	this->bitrate_idx = -1;
++
++	this->enc = l2hc_encoder_new();
++	if (this->enc == NULL) {
++		res = -ENOMEM;
++		goto error;
++	}
++
++	if (p != NULL && p->quality > 0) {
++		this->enable_abr = false;
++		init_idx = l2hc_pick_bitrate_idx(allowed, p->quality);
++	} else {
++		this->enable_abr = true;
++		init_idx = l2hc_pick_bitrate_idx(allowed, L2HC_DEFAULT_AUTO_MAX_KBPS);
++	}
++	if (init_idx < 0) {
++		res = -EINVAL;
++		goto error;
++	}
++
++	this->param.sample_rate = rate;
++	this->param.bits_per_sample = bits_per_sample;
++	this->param.channels = channels;
++	this->param.frame_samples = frame_samples;
++	this->param.bitrate_kbps = l2hc_bitrates[init_idx].kbps;
++
++	res = l2hc_encoder_set_param(this->enc, &this->param);
++	if (res != L2HC_OK) {
++		spa_log_error(log_, "L2HC encoder initialization failed: %d", res);
++		res = -EIO;
++		goto error;
++	}
++
++	this->bitrate_idx = init_idx;
++	this->codesize = (int)((size_t)frame_samples * (size_t)channels * bytes_per_sample);
++
++	return this;
++
++error_errno:
++	res = -errno;
++error:
++	if (this && this->enc)
++		l2hc_encoder_free(this->enc);
++	free(this);
++	errno = -res;
++	return NULL;
++}
++
++static void codec_deinit(void *data)
++{
++	struct impl *this = data;
++
++	if (this->enc)
++		l2hc_encoder_free(this->enc);
++	free(this);
++}
++
++static int codec_update_props(void *data, void *props)
++{
++	struct impl *this = data;
++	struct props *p = props;
++	int target_idx;
++
++	if (p == NULL)
++		return 0;
++
++	if (p->quality < 0) {
++		this->enable_abr = true;
++		return 0;
++	}
++
++	this->enable_abr = false;
++	target_idx = l2hc_pick_bitrate_idx(this->allowed_bitrates, p->quality);
++	if (target_idx < 0)
++		return -EINVAL;
++
++	return l2hc_set_bitrate_idx(this, target_idx) < 0 ? -EINVAL : 0;
++}
++
++static int codec_abr_process(void *data, size_t unsent)
++{
++	struct impl *this = data;
++	size_t threshold_high;
++
++	if (!this->enable_abr)
++		return 0;
++
++	threshold_high = SPA_MIN(this->mtu * 4u, (size_t)(4u * L2HC_ABR_MAX_PACKET_NBYTES));
++
++	if (unsent >= threshold_high) {
++		this->abr_clean_count = 0;
++		if (this->abr_cooldown == 0) {
++			l2hc_step_bitrate(this, -1);
++			this->abr_cooldown = L2HC_ABR_COOLDOWN_PACKETS;
++		} else {
++			this->abr_cooldown--;
++		}
++	} else if (unsent == 0) {
++		if (this->abr_cooldown > 0)
++			this->abr_cooldown--;
++		if (++this->abr_clean_count >= L2HC_ABR_CLEAN_PACKETS_UP) {
++			this->abr_clean_count = 0;
++			l2hc_step_bitrate(this, +1);
++		}
++	} else {
++		this->abr_clean_count = 0;
++		if (this->abr_cooldown > 0)
++			this->abr_cooldown--;
++	}
++
++	return 0;
++}
++
++static int codec_start_encode(void *data,
++		void *dst, size_t dst_size, uint16_t seqnum, uint32_t timestamp)
++{
++	struct impl *this = data;
++	size_t header_size = sizeof(struct rtp_header) + sizeof(struct rtp_payload_l2hc);
++
++	if (dst_size <= header_size)
++		return -EINVAL;
++
++	this->header = (struct rtp_header *)dst;
++	this->payload = SPA_PTROFF(dst, sizeof(struct rtp_header), struct rtp_payload_l2hc);
++	memset(dst, 0, header_size);
++
++	this->payload->frame_count = 0;
++	this->header->v = 2;
++	this->header->pt = 96;
++	this->header->sequence_number = htons(seqnum);
++	this->header->timestamp = htonl(timestamp);
++	this->header->ssrc = htonl(1);
++
++	this->packet_size = header_size;
++	return (int)this->packet_size;
++}
++
++static int codec_encode(void *data,
++		const void *src, size_t src_size,
++		void *dst, size_t dst_size,
++		size_t *dst_out, int *need_flush)
++{
++	struct impl *this = data;
++	size_t frame_bytes;
++	size_t out_len = 0;
++	int32_t res;
++
++	*dst_out = 0;
++	*need_flush = NEED_FLUSH_NO;
++
++	if (src == NULL || src_size < (size_t)this->codesize) {
++		if (this->payload->frame_count > 0)
++			*need_flush = NEED_FLUSH_ALL;
++		return 0;
++	}
++
++	frame_bytes = l2hc_calc_frame_bytes(this->param.sample_rate,
++			this->param.frame_samples, this->param.bitrate_kbps);
++
++	if (this->payload->frame_count > 0 &&
++	    (this->packet_size + frame_bytes > this->mtu ||
++	     this->payload->frame_count >= UINT8_MAX)) {
++		*need_flush = NEED_FLUSH_ALL;
++		return 0;
++	}
++
++	if (dst_size < frame_bytes || this->packet_size + frame_bytes > this->mtu)
++		return -EINVAL;
++
++	res = l2hc_encoder_encode(this->enc, src, (size_t)this->codesize,
++			dst, dst_size, &out_len);
++	if (SPA_UNLIKELY(res != L2HC_OK)) {
++		spa_log_error(log_, "L2HC encode failed: %d", res);
++		return -EIO;
++	}
++
++	*dst_out = out_len;
++	this->packet_size += out_len;
++	this->payload->frame_count++;
++
++	if (this->packet_size + frame_bytes > this->mtu ||
++	    this->payload->frame_count == UINT8_MAX)
++		*need_flush = NEED_FLUSH_ALL;
++
++	return this->codesize;
++}
++
++static void codec_get_delay(void *data, uint32_t *encoder, uint32_t *decoder)
++{
++	struct impl *this = data;
++
++	if (encoder)
++		*encoder = (uint32_t)this->param.frame_samples;
++	if (decoder)
++		*decoder = 0;
++}
++
++static void codec_set_log(struct spa_log *global_log)
++{
++	log_ = global_log;
++	spa_log_topic_init(log_, &codec_plugin_log_topic);
++}
++
++const struct media_codec a2dp_codec_l2hc = {
++	.id = SPA_BLUETOOTH_AUDIO_CODEC_L2HC,
++	.kind = MEDIA_CODEC_A2DP,
++	.codec_id = A2DP_CODEC_VENDOR,
++	.vendor = { .vendor_id = L2HC_VENDOR_ID,
++		.codec_id = L2HC_CODEC_ID },
++	.name = "l2hc",
++	.description = "L2HC",
++	.send_buf_size = L2HC_ABR_SOCK_BUFFER_SIZE,
++	.fill_caps = codec_fill_caps,
++	.select_config = codec_select_config,
++	.enum_config = codec_enum_config,
++	.validate_config = codec_validate_config,
++	.caps_preference_cmp = codec_caps_preference_cmp,
++	.init_props = codec_init_props,
++	.enum_props = codec_enum_props,
++	.set_props = codec_set_props,
++	.clear_props = codec_clear_props,
++	.init = codec_init,
++	.deinit = codec_deinit,
++	.update_props = codec_update_props,
++	.get_block_size = codec_get_block_size,
++	.abr_process = codec_abr_process,
++	.start_encode = codec_start_encode,
++	.encode = codec_encode,
++	.reduce_bitpool = codec_reduce_bitpool,
++	.increase_bitpool = codec_increase_bitpool,
++	.get_delay = codec_get_delay,
++	.set_log = codec_set_log,
++};
++
++MEDIA_CODEC_EXPORT_DEF(
++	"l2hc",
++	&a2dp_codec_l2hc
++);
+diff --git a/spa/plugins/bluez5/codec-loader.c b/spa/plugins/bluez5/codec-loader.c
+index 68e6af7..82adbb8 100644
+--- a/spa/plugins/bluez5/codec-loader.c
++++ b/spa/plugins/bluez5/codec-loader.c
+@@ -32,6 +32,7 @@ static int codec_order(const struct media_codec *c)
+ {
+ 	static const enum spa_bluetooth_audio_codec order[] = {
+ 		SPA_BLUETOOTH_AUDIO_CODEC_LC3,
++		SPA_BLUETOOTH_AUDIO_CODEC_L2HC,
+ 		SPA_BLUETOOTH_AUDIO_CODEC_LDAC,
+ 		SPA_BLUETOOTH_AUDIO_CODEC_APTX_HD,
+ 		SPA_BLUETOOTH_AUDIO_CODEC_APTX,
+@@ -183,6 +184,7 @@ const struct media_codec * const *load_media_codecs(struct spa_plugin_loader *lo
+ 		MEDIA_CODEC_FACTORY_LIB("aac"),
+ 		MEDIA_CODEC_FACTORY_LIB("aptx"),
+ 		MEDIA_CODEC_FACTORY_LIB("faststream"),
++		MEDIA_CODEC_FACTORY_LIB("l2hc"),
+ 		MEDIA_CODEC_FACTORY_LIB("ldac"),
+ 		MEDIA_CODEC_FACTORY_LIB("sbc"),
+ 		MEDIA_CODEC_FACTORY_LIB("lc3plus"),
+diff --git a/spa/plugins/bluez5/meson.build b/spa/plugins/bluez5/meson.build
+index 01c5f3a..27f7b55 100644
+--- a/spa/plugins/bluez5/meson.build
++++ b/spa/plugins/bluez5/meson.build
+@@ -152,6 +152,16 @@ if ldac_dep.found()
+     install_dir : spa_plugindir / 'bluez5')
+ endif
+ 
++if get_option('bluez5-codec-l2hc').allowed() and l2hc_dep.found()
++  bluez_codec_l2hc = shared_library('spa-codec-bluez5-l2hc',
++    [ 'a2dp-codec-l2hc.c', 'media-codecs.c' ],
++    include_directories : [ configinc ],
++    c_args : codec_args,
++    dependencies : [ spa_dep, l2hc_dep, mathlib, pthread_lib, dl_lib ],
++    install : true,
++    install_dir : spa_plugindir / 'bluez5')
++endif
++
+ if get_option('bluez5-codec-lc3plus').allowed() and lc3plus_dep.found()
+   bluez_codec_lc3plus = shared_library('spa-codec-bluez5-lc3plus',
+     [ 'a2dp-codec-lc3plus.c', 'media-codecs.c' ],

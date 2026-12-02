@@ -1,0 +1,120 @@
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -4997,6 +4997,69 @@
+ 	}
+ }
+ 
++#define L2CAP_HIECHO_MAGIC		0x3f
++#define L2CAP_HIECHO_RSP_MAGIC		0xf3
++#define L2CAP_HIECHO_MAX_SIG_LEN	660
++#define L2CAP_HIECHO_MAX_PAYLOAD	640
++
++static u16 l2cap_hiecho_crc16(const u8 *data, size_t len)
++{
++	u16 crc = 0x0000;
++	size_t i;
++	int bit;
++
++	for (i = 0; i < len; i++) {
++		crc ^= (u16)data[i] << 8;
++		for (bit = 0; bit < 8; bit++) {
++			if (crc & 0x8000)
++				crc = (crc << 1) ^ 0x8005;
++			else
++				crc <<= 1;
++		}
++	}
++
++	return crc;
++}
++
++static void l2cap_echo_req(struct l2cap_conn *conn, struct l2cap_cmd_hdr *cmd,
++			   u16 cmd_len, u8 *data)
++{
++	static const u8 support_rsp[16] = {
++		0xf3, 0x01, 0x01, 0x01, 0x08, 0x00, 0x01, 0x02,
++		0x03, 0x04, 0x05, 0x06, 0x08, 0x09, 0x6f, 0x36
++	};
++	u16 rx_crc, tx_crc;
++	u8 *rsp;
++
++	if (cmd_len >= 5 && cmd_len <= L2CAP_HIECHO_MAX_PAYLOAD &&
++	    data[0] == L2CAP_HIECHO_MAGIC) {
++		rx_crc = get_unaligned_le16(&data[cmd_len - 2]);
++		if (l2cap_hiecho_crc16(data, cmd_len - 2) == rx_crc) {
++			if (data[1] == 0x01 && data[2] == 0x01) {
++				u8 buf[sizeof(support_rsp)];
++
++				memcpy(buf, support_rsp, sizeof(support_rsp));
++				l2cap_send_cmd(conn, cmd->ident, L2CAP_ECHO_RSP,
++					       sizeof(buf), buf);
++				return;
++			}
++
++			rsp = kmemdup(data, cmd_len, GFP_KERNEL);
++			if (rsp) {
++				rsp[0] = L2CAP_HIECHO_RSP_MAGIC;
++				tx_crc = l2cap_hiecho_crc16(rsp, cmd_len - 2);
++				put_unaligned_le16(tx_crc, &rsp[cmd_len - 2]);
++				l2cap_send_cmd(conn, cmd->ident, L2CAP_ECHO_RSP,
++					       cmd_len, rsp);
++				kfree(rsp);
++				return;
++			}
++		}
++	}
++
++	l2cap_send_cmd(conn, cmd->ident, L2CAP_ECHO_RSP, cmd_len, data);
++}
++
+ static inline int l2cap_bredr_sig_cmd(struct l2cap_conn *conn,
+ 				      struct l2cap_cmd_hdr *cmd, u16 cmd_len,
+ 				      u8 *data)
+@@ -5035,7 +5098,7 @@
+ 		break;
+ 
+ 	case L2CAP_ECHO_REQ:
+-		l2cap_send_cmd(conn, cmd->ident, L2CAP_ECHO_RSP, cmd_len, data);
++		l2cap_echo_req(conn, cmd, cmd_len, data);
+ 		break;
+ 
+ 	case L2CAP_ECHO_RSP:
+@@ -5845,6 +5908,29 @@
+ 	l2cap_send_cmd(conn, ident, L2CAP_COMMAND_REJ, sizeof(rej), &rej);
+ }
+ 
++static bool l2cap_is_hiecho_sig(struct sk_buff *skb)
++{
++	struct l2cap_cmd_hdr *cmd;
++	u16 cmd_len;
++
++	if (skb->len > L2CAP_HIECHO_MAX_SIG_LEN ||
++	    skb->len < L2CAP_CMD_HDR_SIZE + 5)
++		return false;
++
++	if (skb_linearize(skb))
++		return false;
++
++	cmd = (void *)skb->data;
++	if (cmd->code != L2CAP_ECHO_REQ)
++		return false;
++
++	cmd_len = le16_to_cpu(cmd->len);
++	if (L2CAP_CMD_HDR_SIZE + cmd_len != skb->len)
++		return false;
++
++	return skb->data[L2CAP_CMD_HDR_SIZE] == L2CAP_HIECHO_MAGIC;
++}
++
+ static inline void l2cap_sig_channel(struct l2cap_conn *conn,
+ 				     struct sk_buff *skb)
+ {
+@@ -5885,7 +5971,7 @@
+ 	 * we use the identifier from the first command header, a
+ 	 * single fixed-offset byte read.
+ 	 */
+-	if (skb->len > L2CAP_SIG_MTU) {
++	if (skb->len > L2CAP_SIG_MTU && !l2cap_is_hiecho_sig(skb)) {
+ 		u8 ident = skb->data[1];
+ 
+ 		BT_DBG("signaling packet exceeds MTU: %u > %u",
