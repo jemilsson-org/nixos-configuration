@@ -345,10 +345,20 @@
       checks.x86_64-linux.on-home-wifi-test =
         pkgs.callPackage ./machines/jester/on-home-wifi-test.nix { };
 
-      # Hermetic self-test for freebuds-autopause.py (fake socket and poll, no
-      # Bluetooth). Run: nix build .#checks.x86_64-linux.freebuds-autopause-test
-      checks.x86_64-linux.freebuds-autopause-test =
-        pkgs.callPackage ./machines/jester/freebuds-autopause-test.nix { };
+      # Hermetic self-test for FreeBuds 6 integration (freebuds-waybar loopback
+      # mock RPC server + patched OpenFreebuds 0.18.1 OfbDriverHuawei6, no
+      # Bluetooth). Run: nix build .#checks.x86_64-linux.freebuds-test
+      checks.x86_64-linux.freebuds-test =
+        let
+          cfg = self.nixosConfigurations.jester.config;
+          ofbPkg = builtins.head (
+            builtins.filter (p: nixpkgs.lib.hasPrefix "openfreebuds-" (p.name or "")) cfg.environment.systemPackages
+          );
+        in
+        assert cfg.hardware.bluetooth.package.version == "5.88";
+        assert cfg.systemd.user.services ? openfreebuds;
+        assert !(cfg.systemd.user.services ? freebuds-autopause);
+        pkgs.callPackage ./machines/jester/freebuds-test.nix { openfreebudsPkg = ofbPkg; };
 
       checks.x86_64-linux.jester-nl1-builder-eval = nl1Eval;
 
