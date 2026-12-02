@@ -90,7 +90,7 @@ class OfbHuaweiStateInEar6Handler(OfbDriverHandlerHuawei):
         try:
             resp = await asyncio.wait_for(
                 self.driver.send_package(
-                    HuaweiSppPackage.read_rq(CMD_WEARING_STATUS, [1, 2])
+                    HuaweiSppPackage.read_rq(CMD_WEARING_STATUS, [1, 2, 3, 4])
                 ),
                 timeout=1.5,
             )
@@ -147,7 +147,7 @@ class OfbHuaweiDeviceType6Handler(OfbDriverHandlerHuawei):
         try:
             resp = await asyncio.wait_for(
                 self.driver.send_package(
-                    HuaweiSppPackage.read_rq(CMD_DEVICE_TYPE_MODE, [1])
+                    HuaweiSppPackage.read_rq(CMD_DEVICE_TYPE_MODE, [1, 2, 5])
                 ),
                 timeout=1.5,
             )
@@ -157,13 +157,20 @@ class OfbHuaweiDeviceType6Handler(OfbDriverHandlerHuawei):
             pass
 
     async def on_package(self, package: HuaweiSppPackage):
-        for key in (1, 2):
+        # FreeBuds 6 2b0a tags: 1=serial, 2=DeviceTypeMode (T0020/T0020C), 5=productId (ZAAL).
+        out = {}
+        for key, prop in ((2, "device_type_mode"), (5, "product_id")):
             val = package.parameters.get(key)
             if val:
                 text = val.decode("utf-8", errors="ignore").strip("\x00 ")
                 if text:
-                    await self.driver.put_property("info", "device_type_mode", text)
-                    return
+                    out[prop] = text
+        if "device_type_mode" not in out and 1 in package.parameters:
+            text = package.parameters[1].decode("utf-8", errors="ignore").strip("\x00 ")
+            if text:
+                out["device_type_mode"] = text
+        if out:
+            await self.driver.put_property("info", None, out)
 
 
 class OfbHuaweiHdRecord6Handler(OfbDriverHandlerHuawei):

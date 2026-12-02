@@ -92,12 +92,27 @@ def http_get(base_url, path, timeout=TIMEOUT_SEC):
 
 
 def signal_waybar():
-    subprocess.run(
-        ["pkill", f"-RTMIN+{WAYBAR_SIGNAL}", "waybar"],
-        check=False,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    # Match exact process name (-x) so `freebuds-waybar` never signals itself.
+    for proc_name in (".waybar-wrapped", "waybar"):
+        subprocess.run(
+            ["pkill", f"-RTMIN+{WAYBAR_SIGNAL}", "-x", proc_name],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+
+def _codec_from_profile(profile, description):
+    if description:
+        lower = description.lower()
+        marker = "codec "
+        idx = lower.find(marker)
+        if idx != -1:
+            rest = description[idx + len(marker):].strip()
+            name = rest.split(")")[0].split(",")[0].strip()
+            if name:
+                return name
+    return PROFILE_CODEC_MAP.get(profile, profile or "Unknown")
 
 
 def parse_pipewire_audio(pw_objects, mac=DEFAULT_MAC):
@@ -114,7 +129,7 @@ def parse_pipewire_audio(pw_objects, mac=DEFAULT_MAC):
         active_profile = active_list[0].get("name") if active_list else None
         active_desc = active_list[0].get("description") if active_list else None
         profiles = [p.get("name") for p in enum_list if p.get("name")]
-        codec = PROFILE_CODEC_MAP.get(active_profile, active_profile or "Unknown")
+        codec = _codec_from_profile(active_profile, active_desc)
         return {
             "card": card_name,
             "profile": active_profile,

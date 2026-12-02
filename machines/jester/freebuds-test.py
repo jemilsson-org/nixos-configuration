@@ -92,10 +92,10 @@ FAKE_PW_DUMP = [
                 "device.name": "bluez_card.C0_DA_5E_08_D4_4C",
             },
             "params": {
-                "Profile": [{"name": "a2dp-sink-ldac", "description": "High Fidelity Playback (A2DP Sink, codec LDAC)"}],
+                "Profile": [{"name": "a2dp-sink", "description": "High Fidelity Playback (A2DP Sink, codec LDAC)"}],
                 "EnumProfile": [
                     {"name": "off"},
-                    {"name": "a2dp-sink-ldac"},
+                    {"name": "a2dp-sink"},
                     {"name": "a2dp-sink-aac"},
                     {"name": "headset-head-unit"},
                 ],
@@ -161,7 +161,7 @@ def test_waybar():
 
     audio = mod.parse_pipewire_audio(FAKE_PW_DUMP)
     assert audio["codec"] == "LDAC", audio
-    assert audio["profile"] == "a2dp-sink-ldac", audio
+    assert audio["profile"] == "a2dp-sink", audio
 
     fake = FakeOfbState()
     srv, url = start_mock_server(fake)
@@ -174,7 +174,7 @@ def test_waybar():
         assert "HarmonyOS 6.1.0.358" in out["tooltip"], out
         assert "L 89% | R 88% | Case 97%⚡" in out["tooltip"], out
         assert "Sensors: L in ear | R in ear" in out["tooltip"], out
-        assert "Active Codec: LDAC (a2dp-sink-ldac)" in out["tooltip"], out
+        assert "Active Codec: LDAC (a2dp-sink)" in out["tooltip"], out
         assert "DSP: EQ default | Low-Lat Off | HD-Rec Off" in out["tooltip"], out
         assert "Pixel 8 Pro (playing)" in out["tooltip"], out
 
@@ -290,11 +290,15 @@ def test_openfreebuds_driver():
         )
         assert await drv.get_property("state", "in_ear") == "true"
 
-        # 3. Device type mode 2b0a
+        # 3. Device type mode 2b0a (FreeBuds 6 returns 1=serial, 2=T0020/T0020C, 5=ZAAL)
         await by_id["device_type_mode"].on_package(
-            HuaweiSppPackage(b"\x2b\x0a", [(1, b"T0020/T0020C")])
+            HuaweiSppPackage(
+                b"\x2b\x0a",
+                [(1, b"3EDBB26311101204"), (2, b"T0020/T0020C"), (5, b"ZAAL")],
+            )
         )
         assert await drv.get_property("info", "device_type_mode") == "T0020/T0020C"
+        assert await drv.get_property("info", "product_id") == "ZAAL"
 
         # 4. HD record mode 2b42
         await by_id["hd_record"].on_package(
