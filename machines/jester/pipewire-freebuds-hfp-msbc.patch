@@ -1,0 +1,115 @@
+--- a/spa/plugins/bluez5/defs.h
++++ b/spa/plugins/bluez5/defs.h
+@@ -812,6 +812,7 @@ enum spa_bt_feature {
+ 	SPA_BT_FEATURE_FASTSTREAM	= (1 << 6),
+ 	SPA_BT_FEATURE_A2DP_DUPLEX	= (1 << 7),
+ 	SPA_BT_FEATURE_LC3_A127		= (1 << 8),
++	SPA_BT_FEATURE_HFP_INITIAL_CODEC_SETUP = (1 << 9),
+ };
+ 
+ struct spa_bt_quirks;
+--- a/spa/plugins/bluez5/quirks.c
++++ b/spa/plugins/bluez5/quirks.c
+@@ -53,6 +53,7 @@ struct spa_bt_quirks {
+ 	int force_faststream;
+ 	int force_a2dp_duplex;
+ 	int force_lc3_a127;
++	int force_hfp_initial_codec_setup;
+ 
+ 	char *device_rules;
+ 	char *adapter_rules;
+@@ -71,6 +72,7 @@ static enum spa_bt_feature parse_feature(const char *str)
+ 		{ "faststream", SPA_BT_FEATURE_FASTSTREAM },
+ 		{ "a2dp-duplex", SPA_BT_FEATURE_A2DP_DUPLEX },
+ 		{ "lc3-a127", SPA_BT_FEATURE_LC3_A127 },
++		{ "hfp-initial-codec-setup", SPA_BT_FEATURE_HFP_INITIAL_CODEC_SETUP },
+ 	};
+ 	SPA_FOR_EACH_ELEMENT_VAR(feature_keys, f) {
+ 		if (spa_streq(str, f->key))
+@@ -231,6 +233,7 @@ struct spa_bt_quirks *spa_bt_quirks_create(const struct spa_dict *info, struct s
+ 	this->force_faststream = parse_force_flag(info, "bluez5.enable-faststream");
+ 	this->force_a2dp_duplex = parse_force_flag(info, "bluez5.enable-a2dp-duplex");
+ 	this->force_lc3_a127 = parse_force_flag(info, "bluez5.enable-lc3-a127");
++	this->force_hfp_initial_codec_setup = parse_force_flag(info, "bluez5.enable-hfp-initial-codec-setup");
+ 
+ 	if ((str = spa_dict_lookup(info, "bluez5.hardware-database")) != NULL) {
+ 		spa_log_debug(this->log, "loading session manager provided data");
+@@ -391,6 +394,10 @@ static int get_features(const struct spa_bt_quirks *this,
+ 	if (this->force_lc3_a127 != -1)
+ 		SPA_FLAG_UPDATE(*features, SPA_BT_FEATURE_LC3_A127, this->force_lc3_a127);
+ 
++	if (this->force_hfp_initial_codec_setup != -1)
++		SPA_FLAG_UPDATE(*features, SPA_BT_FEATURE_HFP_INITIAL_CODEC_SETUP,
++				this->force_hfp_initial_codec_setup);
++
+ 	return 0;
+ }
+ 
+--- a/spa/plugins/bluez5/bluez-hardware.conf
++++ b/spa/plugins/bluez5/bluez-hardware.conf
+@@ -16,6 +16,7 @@
+ #     faststream        FastStream codec support
+ #     a2dp-duplex       A2DP duplex codec support
+ #     lc3-a127          HFP LC3-24KHz codec support
++#     hfp-initial-codec-setup  Send unsolicited +BCS at HFP SLC completion
+ #
+ # Features are disabled with the key "no-features" whose value is an
+ # array of strings in the match rule.
+@@ -36,6 +37,7 @@ bluez5.features.device = [
+     { name = "BAA 100", no-features = [ hw-volume ] },  # Buxton BAA 100, doesn't remember volume, #pipewire-1449
+     { name = "D50s", address = "~^00:13:ef:", no-features = [ hw-volume ] },  # volume has no effect, #pipewire-1562
+     { name = "FiiO BTR3", address = "~^40:ed:98:", no-features = [ faststream ] },  # #pipewire-1658
++    { name = "HUAWEI FreeBuds 6", no-features = [ hfp-initial-codec-setup ] },
+     { name = "JBL Endurance RUN BT", no-features = [ msbc-alt1, msbc-alt1-rtl ] },
+     { name = "JBL LIVE650BTNC" },
+     { name = "Motorola DC800", no-features = [ sbc-xq ] },  # #pipewire-1590
+--- a/spa/plugins/bluez5/backend-native.c
++++ b/spa/plugins/bluez5/backend-native.c
+@@ -1184,6 +1184,7 @@ static bool rfcomm_hfp_ag(struct rfcomm *rfcomm, char* buf)
+ 	} else if (spa_strstartswith(buf, "AT+CMER")) {
+ 		const struct media_codec *best_codec = codec_list_best(backend, &rfcomm->supported_codec_list);
+ 		int mode, keyp, disp, ind;
++		uint32_t bt_features = ~(uint32_t)0;
+ 
+ 		rfcomm->slc_configured = true;
+ 		rfcomm_send_reply(rfcomm, "OK");
+@@ -1194,14 +1195,20 @@ static bool rfcomm_hfp_ag(struct rfcomm *rfcomm, char* buf)
+ 		else
+ 			rfcomm->cind_call_notify = false;
+ 
++		if (backend->quirks && rfcomm->device)
++			spa_bt_quirks_get_features(backend->quirks, rfcomm->device->adapter,
++					rfcomm->device, &bt_features);
++
+ 		/* switch to better codec by sending unsolicited +BCS message */
+-		if (rfcomm->codec_negotiation_supported && best_codec &&
++		if ((bt_features & SPA_BT_FEATURE_HFP_INITIAL_CODEC_SETUP) &&
++				rfcomm->codec_negotiation_supported && best_codec &&
+ 				best_codec->id != SPA_BLUETOOTH_AUDIO_CODEC_CVSD) {
+ 			spa_log_debug(backend->log, "RFCOMM initial codec setup");
+ 			rfcomm->hfp_ag_initial_codec_setup = HFP_AG_INITIAL_CODEC_SETUP_SEND;
+ 			rfcomm_send_reply(rfcomm, "+BCS: %u", best_codec->codec_id);
+ 			codec_switch_start_timer(rfcomm, HFP_CODEC_SWITCH_INITIAL_TIMEOUT_MSEC);
+ 		} else {
++			rfcomm->codec = HFP_AUDIO_CODEC_CVSD;
+ 			if (rfcomm_new_transport(rfcomm, HFP_AUDIO_CODEC_CVSD) < 0) {
+ 				// TODO: We should manage the missing transport
+ 			} else {
+@@ -1258,8 +1265,17 @@ static bool rfcomm_hfp_ag(struct rfcomm *rfcomm, char* buf)
+ 		if (was_switching_codec)
+ 			spa_bt_device_emit_codec_switched(rfcomm->device, 0);
+ 	} else if (spa_strstartswith(buf, "AT+BCC")) {
++		struct spa_bt_transport *t = rfcomm->transport;
++		struct transport_data *td = t ? t->user_data : NULL;
++
+ 		if (!rfcomm->codec_negotiation_supported)
+ 			return false;
++		if (rfcomm->hfp_ag_switching_codec ||
++				rfcomm->hfp_ag_initial_codec_setup != HFP_AG_INITIAL_CODEC_SETUP_NONE ||
++				(t && (t->fd >= 0 || (td && td->requesting)))) {
++			rfcomm_send_error(rfcomm, CMEE_OPERATION_NOT_ALLOWED);
++			return true;
++		}
+ 
+ 		rfcomm_send_reply(rfcomm, "OK");
+ 		rfcomm_send_reply(rfcomm, "+BCS: %u", rfcomm->codec);

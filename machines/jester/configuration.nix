@@ -572,10 +572,24 @@ in
     # overlayfs; upstream tests, not our code - skip for this override.
     doCheck = false;
   });
+  # PipeWire HFP mSBC wideband mic fix for HUAWEI FreeBuds 6:
+  # 1. Defer unsolicited "+BCS: 2" at AT+CMER (SLC completion) via new
+  #    hfp-initial-codec-setup quirk; negotiate mSBC on demand when
+  #    headset-head-unit is activated.
+  # 2. Cherry-pick upstream commit 710136cc rejecting AT+BCC during active
+  #    SCO setup or codec switch.
+  # Override only services.pipewire + wireplumber so unrelated packages do not rebuild.
+  services.pipewire.package = pkgs.pipewire.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [ ./pipewire-freebuds-hfp-msbc.patch ];
+  });
+  services.pipewire.wireplumber.package = pkgs.wireplumber.override {
+    pipewire = config.services.pipewire.package;
+  };
   services.pipewire.wireplumber.extraConfig."51-bluez" = {
     "monitor.bluez.properties" = {
-      "bluez5.enable-msbc" = false;
+      "bluez5.enable-msbc" = true;
       "bluez5.enable-sbc-xq" = true;
+      "bluez5.roles" = [ "a2dp_sink" "a2dp_source" "hfp_ag" ];
     };
   };
 

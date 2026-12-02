@@ -46,6 +46,11 @@
     niri-agent = {
       url = "git+file:///home/jonas/workspace/niri?ref=feat/agent-seats&shallow=1";
     };
+    # Local FreeBuds 6 companion app & Linux daemon (jester only, pending a remote).
+    # Keeps its own pinned nixpkgs so Tauri v2 / Rust / Bun toolchains stay aligned.
+    freebuds-app = {
+      url = "git+file:///home/jonas/workspace/freebuds-app?ref=master";
+    };
     # bambu-studio = {
     #   url = "github:zhaofengli/nixpkgs/bambu-studio";
     # };
@@ -65,7 +70,7 @@
     */
   };
 
-  outputs = { self, nixpkgs, nixpkgs-unstable, nixpkgs-jemilsson, fafnir, syna, claude-code, hyprland, papper, niri-agent, nixos-wsl }: # , agenix, agenix-rekey }: # bambu-studio,
+  outputs = { self, nixpkgs, nixpkgs-unstable, nixpkgs-jemilsson, fafnir, syna, claude-code, hyprland, papper, niri-agent, freebuds-app, nixos-wsl }: # , agenix, agenix-rekey }: # bambu-studio,
     let
       system = "x86_64-linux";
       overlay-unstable = final: prev: {
@@ -289,7 +294,7 @@
         };
 
         jester = nixpkgs.lib.nixosSystem {
-          specialArgs = { inherit hyprland papper niri-agent; };
+          specialArgs = { inherit hyprland papper niri-agent freebuds-app; };
           modules = [
             ({ config, pkgs, ... }: { nixpkgs.hostPlatform = system; nixpkgs.overlays = [ overlay-unstable overlay-jemilsson ]; })
             fafnir.nixosModules.default
@@ -352,19 +357,18 @@
         pkgs.callPackage ./machines/jester/on-home-wifi-test.nix { };
 
       # Hermetic self-test for FreeBuds 6 integration (freebuds-waybar loopback
-      # mock RPC server + patched OpenFreebuds 0.18.1 OfbDriverHuawei6, no
-      # Bluetooth). Run: nix build .#checks.x86_64-linux.freebuds-test
+      # mock daemon HTTP server + PipeWire HFP mSBC + freebuds-daemon invariants).
+      # Run: nix build .#checks.x86_64-linux.freebuds-test
       checks.x86_64-linux.freebuds-test =
         let
           cfg = self.nixosConfigurations.jester.config;
-          ofbPkg = builtins.head (
-            builtins.filter (p: nixpkgs.lib.hasPrefix "openfreebuds-" (p.name or "")) cfg.environment.systemPackages
-          );
         in
         assert cfg.hardware.bluetooth.package.version == "5.88";
-        assert cfg.systemd.user.services ? openfreebuds;
+        assert cfg.services.pipewire.wireplumber.extraConfig."51-bluez"."monitor.bluez.properties"."bluez5.enable-msbc" == true;
+        assert cfg.systemd.user.services ? freebuds-daemon;
+        assert !(cfg.systemd.user.services ? openfreebuds);
         assert !(cfg.systemd.user.services ? freebuds-autopause);
-        pkgs.callPackage ./machines/jester/freebuds-test.nix { openfreebudsPkg = ofbPkg; };
+        pkgs.callPackage ./machines/jester/freebuds-test.nix { };
 
       checks.x86_64-linux.jester-nl1-builder-eval = nl1Eval;
 
