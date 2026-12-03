@@ -927,5 +927,66 @@ EOF
           touch "$out"
         '';
 
+      # Hermetic check for machines/jester/jail.nix: verifies POSIX shell symlinks,
+      # SHELL env wiring, Landlock /bin grants, and every registered extra tool binary.
+      # Run: nix build .#checks.x86_64-linux.jester-jail
+      checks.x86_64-linux.jester-jail =
+        let
+          jesterPkgs = self.nixosConfigurations.jester.config.environment.systemPackages;
+          jailPkg = nixpkgs.lib.findFirst (p: (p.name or "") == "jail")
+            (throw "jester-jail: jail package not in systemPackages")
+            jesterPkgs;
+        in
+        pkgs.runCommand "jester-jail-test"
+          { nativeBuildInputs = [ pkgs.jq pkgs.gnugrep ]; } ''
+          set -euo pipefail
+
+          jail_bin="${jailPkg}/bin/jail"
+          test -x "$jail_bin"
+
+          # Verify POSIX shell symlinks, Landlock read-only /bin grants, and SHELL env.
+          toolset=$(grep -oE '/nix/store/[a-z0-9]+-jail-toolset' "$jail_bin" | head -n 1)
+          test -n "$toolset"
+          for bin in bash sh env; do
+            test -x "$toolset/bin/$bin"
+          done
+          grep -qF -- "--symlink \"$toolset/bin/bash\" /bin/bash" "$jail_bin"
+          grep -qF -- "--symlink \"$toolset/bin/sh\" /bin/sh" "$jail_bin"
+          grep -qF -- "--symlink \"$toolset/bin/env\" /usr/bin/env" "$jail_bin"
+          grep -qF -- "--ro /bin --ro /usr/bin" "$jail_bin"
+          grep -qF -- "--setenv SHELL /bin/bash" "$jail_bin"
+          grep -qF -- "--env SHELL" "$jail_bin"
+
+          # Verify every registered extra tool resolves to a store path containing its binaries.
+          extra_json=$(grep -oE '/nix/store/[a-z0-9]+-jail-extra-tools\.json' "$jail_bin" | head -n 1)
+          test -f "$extra_json"
+
+          check_tool() {
+            local key="$1"
+            shift
+            local dir
+            dir=$(jq -re --arg k "$key" '.[$k]' "$extra_json")
+            for exe in "$@"; do
+              if [ ! -x "$dir/bin/$exe" ]; then
+                echo "jester-jail: extra tool '$key' missing $dir/bin/$exe" >&2
+                exit 1
+              fi
+            done
+          }
+
+          check_tool apktool apktool
+          check_tool binutils strings readelf objdump nm
+          check_tool curl curl
+          check_tool fd fd
+          check_tool file file
+          check_tool jadx jadx
+          check_tool jdk17 java javap
+          check_tool python3 python3
+          check_tool ripgrep rg
+          check_tool unzip unzip
+
+          touch "$out"
+        '';
+
     };
 }

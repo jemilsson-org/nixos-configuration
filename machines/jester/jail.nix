@@ -66,9 +66,22 @@ let
     paths = with pkgs; [ bash coreutils findutils gnugrep gnused diffutils jq git ];
   };
 
-  extraTools = { inherit (pkgs) ripgrep fd; };
+  extraTools = {
+    inherit (pkgs)
+      apktool
+      binutils
+      curl
+      fd
+      file
+      jadx
+      jdk17
+      python3
+      ripgrep
+      unzip
+      ;
+  };
   extraToolsJson = pkgs.writeText "jail-extra-tools.json"
-    (builtins.toJSON (lib.mapAttrs (_: p: "${p}") extraTools));
+    (builtins.toJSON (lib.mapAttrs (_: p: "${lib.getBin p}") extraTools));
 
   cacert = "${pkgs.cacert}";
   cacertFile = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
@@ -843,7 +856,7 @@ let
       jqlist envnames --arg c "$cmdname" '.commands[$c].env // [] | .[]' "$config"
       envargs=()
       # landrun clears the environment: each variable bwrap sets is passed on by name.
-      landenv=(--env HOME --env USER --env PATH --env TERM --env SSL_CERT_FILE --env JAIL_POLICY --env JAIL_ALLOW)
+      landenv=(--env HOME --env USER --env PATH --env SHELL --env TERM --env SSL_CERT_FILE --env JAIL_POLICY --env JAIL_ALLOW)
       for n in LANG LC_ALL "''${envnames[@]}"; do
         [[ "$n" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "bad env name in $config: $n"
         if [[ -n "''${!n+x}" ]]; then envargs+=(--setenv "$n" "''${!n}"); landenv+=(--env "$n"); fi
@@ -907,7 +920,7 @@ let
       done
 
       # Landlock arguments for landrun (inside bwrap).
-      LANDLOCK_ARGS=(--rox /nix/store --rw "$HOME" --rw "$PWD" --rw /tmp --rw /dev --ro /etc --ro /proc)
+      LANDLOCK_ARGS=(--rox /nix/store --ro /bin --ro /usr/bin --rw "$HOME" --rw "$PWD" --rw /tmp --rw /dev --ro /etc --ro /proc)
       ipre='^([0-9a-fA-F.:]+)(/[0-9]+)?:([0-9]+)/(tcp|udp)$'
       domre='^([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*)(:[0-9]+)?$'
       if [[ "$policy" == internet ]]; then
@@ -945,6 +958,9 @@ let
       # /run is never mounted, so /run/wrappers (setuid jail-net and the
       # other wrappers) does not exist inside the jail.
       args+=(
+        --symlink "${toolset}/bin/bash" /bin/bash
+        --symlink "${toolset}/bin/sh" /bin/sh
+        --symlink "${toolset}/bin/env" /usr/bin/env
         --ro-bind "${cacert}/etc/ssl/certs" /etc/ssl/certs
         --ro-bind /etc/passwd /etc/passwd
         --ro-bind /etc/group /etc/group
@@ -981,6 +997,7 @@ let
       args+=(
         --clearenv
         --setenv HOME "$HOME" --setenv USER "$(id -un)" --setenv PATH "$path"
+        --setenv SHELL /bin/bash
         --setenv TERM "''${TERM:-dumb}"
         --setenv SSL_CERT_FILE "${cacertFile}"
         --setenv JAIL_POLICY "$policy"
