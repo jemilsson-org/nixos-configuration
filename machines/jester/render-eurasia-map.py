@@ -1,25 +1,24 @@
-"""Render a high-resolution 2.5D illustrated relief map of Eurasia.
+"""Render a high-resolution 2.5D illustrated relief map of Eurasia + Iceland.
 
 Projection ("Bimodal S-Curve Cylindrical Focus"):
   - Strictly cylindrical in latitude (X depends only on longitude,
     Y = -Y_base(lat) + S(lon) -> dX/dlat == 0), so North is EXACTLY straight up
-    everywhere (Sweden, Thailand, Portugal, Japan, etc.).
-  - Smooth bimodal horizontal focus gives generous scale to Europe and
-    Southeast/East Asia (Thailand, Laos, Singapore, Philippines, Japan) while
-    gently compressing the sparse Central Asian interior -- equalizing visual
-    rail-network density.
+    everywhere (Sweden, Thailand, Iceland, Portugal, Japan, etc.).
+  - Strong bimodal focus gives generous scale to Europe/Sweden and
+    Southeast Asia/Thailand while gently compressing the sparse Central Asian
+    interior and the North Atlantic gap between Iceland and Ireland.
   - Smooth flat-plateau S-shift aligns Europe horizontally with Southeast/East
     Asia, dropping the empty Africa (bottom-left) and Arctic Siberia
     (top-right) corners while keeping ~0 shear in Europe and SE Asia.
-  - Framed cleanly with a comfortable visual margin around the hull of the 9
-    core countries (Portugal, Ireland, Norway, Sweden, UAE, Thailand,
-    Philippines, Singapore, Japan; distant minor island groups excluded).
+  - Framed with clean margins around all 10 core countries (Iceland, Portugal,
+    Ireland, Norway, Sweden, UAE, Thailand, Philippines, Singapore, Japan;
+    distant minor island groups excluded).
 
 Visual layers (bottom to top):
   1. Two-tone illustrated ocean (turquoise continental shelf + deep marine sea).
   2. Coastal surf bands + 3D board-cutout drop shadow under landmasses.
   3. True 2.5D sculpted terrain from NASA SRTM+RAMP2 (21600x10800):
-     cel-shaded climate biomes (snowy Arctic/Nordics/Tibet/Alps/Hokkaido,
+     cel-shaded climate biomes (snowy Iceland/Nordics/Tibet/Alps/Hokkaido,
      boreal taiga, emerald meadows, Mediterranean olive, golden deserts,
      tropical jungle) + Imhof/toon northwest sun lighting + ray-marched cast
      shadows + exact back-to-front 2.5D vertical mountain extrusion with
@@ -49,6 +48,7 @@ Image.MAX_IMAGE_PIXELS = None
 
 # Countries whose core territories constrain the bounding hull
 HULL_ISO3 = {
+    "ISL",  # Iceland
     "PRT",  # Portugal
     "IRL",  # Ireland
     "NOR",  # Norway
@@ -63,6 +63,7 @@ HULL_ISO3 = {
 # Core geographic bounds per hull country to exclude distant minor island groups
 # (Azores, Madeira, Svalbard, Jan Mayen, distant Pacific islets, etc.).
 CORE_BOUNDS = {
+    "ISL": (-25.0, -13.0, 63.0, 67.0),
     "PRT": (-10.0, -6.0, 36.5, 42.5),
     "IRL": (-11.0, -5.0, 51.0, 55.6),
     "NOR": (4.0, 32.0, 57.5, 71.5),
@@ -101,13 +102,17 @@ COLD_REGION_NAMES = {
 
 # ---------------------------------------------------------------------------
 # Bimodal S-Curve Cylindrical Focus Projection (strictly North = Up everywhere)
+#   Strong focus on Sweden/Europe and Thailand/SE Asia; gently compresses the
+#   sparse Central Asian interior and North Atlantic gap to include Iceland
+#   without shrinking Europe or Southeast Asia.
 # ---------------------------------------------------------------------------
 def _sx_density(lon: float) -> float:
     return (
-        0.92
-        + 0.40 * math.exp(-((lon - 10.0) / 22.0) ** 2)   # Europe focus
-        + 0.56 * math.exp(-((lon - 108.0) / 26.0) ** 2)  # SE / East Asia focus
-        - 0.24 * math.exp(-((lon - 64.0) / 18.0) ** 2)   # Gentle Central Asia compression
+        0.86
+        + 0.50 * math.exp(-((lon - 12.0) / 20.0) ** 2)   # Strong Europe / Sweden focus
+        + 0.62 * math.exp(-((lon - 106.0) / 24.0) ** 2)  # Strong Thailand / SE Asia focus
+        - 0.30 * math.exp(-((lon - 64.0) / 18.0) ** 2)   # Compress sparse Central Asia
+        - 0.32 * math.exp(-((lon + 16.0) / 8.0) ** 2)    # Compress empty Atlantic gap to Iceland
     )
 
 
@@ -115,16 +120,16 @@ def _sy_density(lat: float) -> float:
     clamped = max(-82.0, min(82.0, lat))
     return (
         1.0 / math.cos(math.radians(0.84 * clamped))
-        + 0.36 * math.exp(-((clamped - 14.0) / 14.0) ** 2)  # Tropical SE Asia boost
+        + 0.44 * math.exp(-((clamped - 14.0) / 14.0) ** 2)  # Strong tropical Thailand / SE Asia boost
     )
 
 
 def _y_shift_scalar(lon: float) -> float:
-    return -14.8 * math.tanh((lon - 56.0) / 26.0)
+    return -15.2 * math.tanh((lon - 56.0) / 25.0)
 
 
 def _y_shift_array(lon: np.ndarray) -> np.ndarray:
-    return (-14.8 * np.tanh((lon - 56.0) / 26.0)).astype(np.float64)
+    return (-15.2 * np.tanh((lon - 56.0) / 25.0)).astype(np.float64)
 
 
 _LON_STEP = 0.1
@@ -364,24 +369,31 @@ def sample_srtm_dem(
         lon_max = float(lon_2d.max()) + 1.0
         lat_min = float(lat_2d.min()) - 1.0
         lat_max = float(lat_2d.max()) + 1.0
-        cx0 = max(0, int(math.floor((lon_min + 180.0) / 360.0 * dw)))
-        cx1 = min(dw, int(math.ceil((lon_max + 180.0) / 360.0 * dw)) + 2)
+        wraps = (lon_max - lon_min) > 300.0
+        cx0 = 0 if wraps else max(0, int(math.floor((lon_min + 180.0) / 360.0 * dw)))
+        cx1 = dw if wraps else min(dw, int(math.ceil((lon_max + 180.0) / 360.0 * dw)) + 2)
         cy0 = max(0, int(math.floor((90.0 - lat_max) / 180.0 * dh)))
         cy1 = min(dh, int(math.ceil((90.0 - lat_min) / 180.0 * dh)) + 2)
         crop = np.asarray(im.crop((cx0, cy0, cx1, cy1)).convert("L"), dtype=np.float32)
 
-    fx = np.clip((lon_2d + 180.0) / 360.0 * dw - cx0, 0.0, crop.shape[1] - 1.001)
+    cw = crop.shape[1]
+    fx = (lon_2d + 180.0) / 360.0 * dw - cx0
+    if wraps:
+        fx = np.mod(fx, cw)
+    else:
+        fx = np.clip(fx, 0.0, cw - 1.001)
     fy = np.clip((90.0 - lat_2d) / 180.0 * dh - cy0, 0.0, crop.shape[0] - 1.001)
 
     x0 = np.floor(fx).astype(np.int32)
+    x1 = (x0 + 1) % cw if wraps else (x0 + 1)
     y0 = np.floor(fy).astype(np.int32)
     dx = fx - x0
     dy = fy - y0
 
     v00 = crop[y0, x0]
-    v10 = crop[y0, x0 + 1]
+    v10 = crop[y0, x1]
     v01 = crop[y0 + 1, x0]
-    v11 = crop[y0 + 1, x0 + 1]
+    v11 = crop[y0 + 1, x1]
     val = (v00 * (1.0 - dx) + v10 * dx) * (1.0 - dy) + (v01 * (1.0 - dx) + v11 * dx) * dy
     return np.clip((val - 12.5) / 242.5, 0.0, 1.0)
 
@@ -649,8 +661,8 @@ def render_map(
     glaciers_path: Optional[Path] = None,
     bathymetry_path: Optional[Path] = None,
     dem_path: Optional[Path] = None,
-    margin_x: float = 0.045,
-    margin_y: float = 0.075,
+    margin_x: float = 0.035,
+    margin_y: float = 0.065,
 ) -> None:
     data = json.loads(countries_path.read_text(encoding="utf-8"))
     features = data.get("features") or []
