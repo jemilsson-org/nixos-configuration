@@ -102,27 +102,27 @@ COLD_REGION_NAMES = {
 # ---------------------------------------------------------------------------
 def _sx_density(lon: float) -> float:
     return (
-        0.82
-        + 0.56 * math.exp(-((lon - 16.0) / 18.0) ** 2)   # Strong Norway / Sweden focus
-        + 0.68 * math.exp(-((lon - 102.0) / 16.0) ** 2)  # Strong Thailand / Laos / Cambodia focus
-        - 0.28 * math.exp(-((lon - 60.0) / 18.0) ** 2)   # Compress sparse Central Asia
+        0.88
+        + 0.52 * math.exp(-((lon - 16.0) / 19.0) ** 2)   # Strong Norway / Sweden / Finland focus
+        + 0.64 * math.exp(-((lon - 102.0) / 17.0) ** 2)  # Strong Thailand / Laos / Cambodia focus
+        - 0.14 * math.exp(-((lon - 60.0) / 18.0) ** 2)   # Light Central Asia compression
     )
 
 
 def _sy_density(lat: float) -> float:
     clamped = max(-82.0, min(82.0, lat))
     return (
-        1.0 / math.cos(math.radians(0.84 * clamped))
-        + 0.48 * math.exp(-((clamped - 14.0) / 12.0) ** 2)  # Strong Thailand / Laos / Cambodia vertical focus
+        1.0 / math.cos(math.radians(0.76 * clamped))
+        + 0.44 * math.exp(-((clamped - 14.0) / 12.0) ** 2)  # Strong Thailand / Laos / Cambodia vertical focus
     )
 
 
 def _y_shift_scalar(lon: float) -> float:
-    return -21.0 * math.tanh((lon - 58.0) / 23.0)
+    return -13.0 * math.tanh((lon - 58.0) / 29.0)
 
 
 def _y_shift_array(lon: np.ndarray) -> np.ndarray:
-    return (-21.0 * np.tanh((lon - 58.0) / 23.0)).astype(np.float64)
+    return (-13.0 * np.tanh((lon - 58.0) / 29.0)).astype(np.float64)
 
 
 _LON_STEP = 0.1
