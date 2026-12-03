@@ -178,6 +178,12 @@ let
     hash = "sha256-OEv65PAe2UO+5aBLJ7lxWu704Hh/dOkddHs4uJVPvR0=";
   };
 
+  # Real global satellite-derived cartographic land cover (Natural Earth II, 10800x5400)
+  ne2-50m-sr = pkgs.fetchurl {
+    url = "https://naciscdn.org/naturalearth/50m/raster/NE2_50M_SR.zip";
+    hash = "sha256-Dpg4yzrLEM5GdLdKj3m9Wq4C5LcVGF1U8Bivr02UUfQ=";
+  };
+
   render-eurasia-map = pkgs.writers.writePython3 "render-eurasia-map"
     {
       libraries = with pkgs.python3Packages; [ pycairo numpy pillow ];
@@ -196,6 +202,7 @@ let
       --glaciers ${ne-50m-glaciers} \
       --bathymetry ${ne-10m-bathymetry-200} \
       --dem ${nasa-srtm-world} \
+      --landcover ${ne2-50m-sr} \
       --width 5760 --height 0
   '';
 in

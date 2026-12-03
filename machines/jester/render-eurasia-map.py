@@ -35,9 +35,11 @@ Visual layers (bottom to top):
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import math
 import sys
+import zipfile
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
 
@@ -101,9 +103,9 @@ COLD_REGION_NAMES = {
 
 # ---------------------------------------------------------------------------
 # Bimodal S-Curve Cylindrical Focus Projection (strictly North = Up everywhere)
-#   Strong focus on Sweden/Europe and Thailand/SE Asia; gently compresses the
-#   sparse Central Asian interior and North Atlantic gap to include Iceland
-#   without shrinking Europe or Southeast Asia.
+#   Strong focus on Sweden/Europe and Thailand/SE Asia; smooth flat-plateau
+#   S-shift aligns Europe horizontally with SE/East Asia (~0 shear in both)
+#   while cropping away the empty Sahara/Africa and Arctic Siberia corners.
 # ---------------------------------------------------------------------------
 def _sx_density(lon: float) -> float:
     return (
@@ -388,6 +390,52 @@ def sample_srtm_dem(
     return np.clip((val - 12.5) / 242.5, 0.0, 1.0)
 
 
+def sample_landcover_rgb(
+    lc_path: Path, lon_2d: np.ndarray, lat_2d: np.ndarray
+) -> np.ndarray:
+    """Bilinearly sample equirectangular Natural Earth II land-cover RGB (from .tif or .zip)."""
+    if lc_path.suffix.lower() == ".zip":
+        with zipfile.ZipFile(lc_path, "r") as zf:
+            tif_name = next(n for n in zf.namelist() if n.lower().endswith(".tif"))
+            raw_bytes = zf.read(tif_name)
+        im_ctx = Image.open(io.BytesIO(raw_bytes))
+    else:
+        im_ctx = Image.open(lc_path)
+
+    with im_ctx as im:
+        dw, dh = im.size
+        lon_min = float(lon_2d.min()) - 1.0
+        lon_max = float(lon_2d.max()) + 1.0
+        lat_min = float(lat_2d.min()) - 1.0
+        lat_max = float(lat_2d.max()) + 1.0
+        wraps = (lon_max - lon_min) > 300.0
+        cx0 = 0 if wraps else max(0, int(math.floor((lon_min + 180.0) / 360.0 * dw)))
+        cx1 = dw if wraps else min(dw, int(math.ceil((lon_max + 180.0) / 360.0 * dw)) + 2)
+        cy0 = max(0, int(math.floor((90.0 - lat_max) / 180.0 * dh)))
+        cy1 = min(dh, int(math.ceil((90.0 - lat_min) / 180.0 * dh)) + 2)
+        crop = np.asarray(im.crop((cx0, cy0, cx1, cy1)).convert("RGB"), dtype=np.float32) / 255.0
+
+    cw = crop.shape[1]
+    fx = (lon_2d + 180.0) / 360.0 * dw - cx0
+    if wraps:
+        fx = np.mod(fx, cw)
+    else:
+        fx = np.clip(fx, 0.0, cw - 1.001)
+    fy = np.clip((90.0 - lat_2d) / 180.0 * dh - cy0, 0.0, crop.shape[0] - 1.001)
+
+    x0 = np.floor(fx).astype(np.int32)
+    x1 = (x0 + 1) % cw if wraps else (x0 + 1)
+    y0 = np.floor(fy).astype(np.int32)
+    dx = (fx - x0)[..., None]
+    dy = (fy - y0)[..., None]
+
+    v00 = crop[y0, x0]
+    v10 = crop[y0, x1]
+    v01 = crop[y0 + 1, x0]
+    v11 = crop[y0 + 1, x1]
+    return (v00 * (1.0 - dx) + v10 * dx) * (1.0 - dy) + (v01 * (1.0 - dx) + v11 * dx) * dy
+
+
 def build_25d_terrain_surface(
     vp: Viewport,
     mw: int,
@@ -397,8 +445,10 @@ def build_25d_terrain_surface(
     cold_mask: np.ndarray,
     glacier_mask: np.ndarray,
     dem_path: Optional[Path],
+    landcover_path: Optional[Path] = None,
 ) -> cairo.ImageSurface:
-    """Build cel-shaded biome canvas + true 2.5D extruded relief with cast shadows."""
+    """Build real satellite land-cover illustrated canvas + true 2.5D extruded relief."""
+    _ = desert_mask  # Real land-cover raster drives deserts, steppes, forests & jungles directly
     rx_1d = vp.x0 + (np.arange(mw, dtype=np.float64) + 0.5) * (vp.x1 - vp.x0) / mw
     ry_1d = vp.y0 + (np.arange(mh, dtype=np.float64) + 0.5) * (vp.y1 - vp.y0) / mh
     lon, lat = inverse_raw_grid(rx_1d, ry_1d)
@@ -407,7 +457,7 @@ def build_25d_terrain_surface(
     n2 = smooth_noise(mh, mw, 28, 48, seed=202)
     n3 = smooth_noise(mh, mw, 64, 110, seed=303)
     fbm = 0.55 * n1 + 0.30 * n2 + 0.15 * n3
-    wobble = (fbm - 0.5) * 6.0
+    wobble = (fbm - 0.5) * 4.5
 
     if dem_path is not None and dem_path.is_file():
         elev_raw = sample_srtm_dem(dem_path, lon, lat) * land_mask
@@ -418,139 +468,105 @@ def build_25d_terrain_surface(
     h_relief = np.power(np.clip(elev, 0.0, 1.0), 0.78)
 
     blur_r = max(6, mw // 160)
-    desert_soft = box_blur(desert_mask, radius=blur_r, passes=2)
     cold_soft = box_blur(cold_mask, radius=blur_r, passes=2)
     glac_soft = box_blur(glacier_mask, radius=2, passes=1)
 
-    sahara_arabia = (
-        smoothstep(13.5, 19.5, lat + wobble * 0.55)
-        * (1.0 - smoothstep(31.5, 36.5, lat + wobble * 0.55))
-        * (1.0 - smoothstep(55.5, 65.5, lon + wobble))
-    )
-    central_asia_arid = (
-        smoothstep(35.0, 41.0, lat + wobble * 0.5)
-        * (1.0 - smoothstep(46.0, 51.0, lat + wobble * 0.5))
-        * smoothstep(51.0, 58.0, lon + wobble)
-        * (1.0 - smoothstep(106.0, 114.0, lon + wobble))
-    )
-    arid_field = np.clip(
-        np.maximum(desert_soft * 1.15, np.maximum(sahara_arabia * 0.90, central_asia_arid * 0.72))
-        + (n2 - 0.5) * 0.14,
-        0.0,
-        1.0,
-    )
+    if landcover_path is not None and landcover_path.is_file():
+        lc = sample_landcover_rgb(landcover_path, lon, lat)
+        # Smoothly denoise tiny raster speckles while keeping crisp real forest/valley/desert shapes
+        lc_smooth = np.stack([box_blur(lc[..., c], radius=1, passes=1) for c in range(3)], axis=-1)
 
-    monsoon_east = smoothstep(70.0, 82.0, lon + wobble * 0.8)
-    tropical_field = np.clip(
-        (1.0 - smoothstep(19.5, 27.5, lat + wobble * 0.6))
-        * (0.35 + 0.65 * monsoon_east)
-        * (1.0 - arid_field * 0.95)
-        + (n2 - 0.5) * 0.10,
-        0.0,
-        1.0,
-    )
+        # Stylize pastel Natural Earth II into a rich, vibrant illustrated gouache palette:
+        # 1) Deepen midtones & boost chroma so real forests, valleys, Mediterranean scrub,
+        #    steppes, and deserts read with vivid storybook warmth (zero latitude stripes!).
+        r, g, b = lc_smooth[..., 0], lc_smooth[..., 1], lc_smooth[..., 2]
+        lum = 0.299 * r + 0.587 * g + 0.114 * b
 
-    med_field = np.clip(
-        smoothstep(34.5, 38.0, lat + wobble * 0.45)
-        * (1.0 - smoothstep(42.5, 46.0, lat + wobble * 0.45))
-        * (1.0 - smoothstep(31.0, 42.0, lon + wobble))
-        * (1.0 - arid_field * 0.75)
-        + (n2 - 0.5) * 0.10,
-        0.0,
-        1.0,
-    )
+        # Darken green forests & valleys more richly while keeping golden deserts bright & warm
+        green_excess = np.clip(g - np.maximum(r, b), 0.0, 1.0)
+        warm_excess = np.clip(r - b, 0.0, 1.0)
 
-    continental = smoothstep(18.0, 70.0, lon)
-    taiga_south = 55.0 - 4.8 * continental
-    taiga_north = 64.5 - 5.2 * continental
-    taiga_field = np.clip(
-        smoothstep(taiga_south - 3.0, taiga_south + 2.5, lat + wobble * 0.7)
-        * (1.0 - smoothstep(taiga_north - 1.5, taiga_north + 3.0, lat + wobble * 0.7))
-        + (n2 - 0.5) * 0.10,
-        0.0,
-        1.0,
-    )
+        # Target illustrated luminance curve
+        lum_rich = np.power(np.clip(lum, 0.05, 1.0), 1.75)
+        lum_rich = np.clip(lum_rich - green_excess * 0.42 + warm_excess * 0.10, 0.14, 0.94)
 
-    scandi_mtn_snow = (
-        smoothstep(58.8, 61.5, lat + wobble * 0.4)
-        * smoothstep(4.0, 6.8, lon)
-        * (1.0 - smoothstep(16.5, 21.5, lon))
-        * 0.82
-    )
-    hokkaido_snow = (
-        smoothstep(41.8, 43.5, lat + wobble * 0.4)
-        * (1.0 - smoothstep(45.8, 48.2, lat + wobble * 0.4))
-        * smoothstep(138.8, 141.5, lon + wobble * 0.5)
-        * (1.0 - smoothstep(146.0, 148.0, lon))
-        * 0.78
-    )
-    arctic_snow_lat = 63.0 - 5.6 * continental
-    arctic_snow = smoothstep(arctic_snow_lat - 2.0, arctic_snow_lat + 2.0, lat + wobble * 0.75)
+        # Boost chromatic saturation 2.65x around luminance for vivid illustrated land cover
+        sat_boost = 2.65
+        dr = (r - lum) * sat_boost
+        dg = (g - lum) * sat_boost
+        db = (b - lum) * sat_boost
 
-    alt_snow_thresh = 0.14 + 0.42 * (1.0 - smoothstep(26.0, 62.0, lat))
+        rgb = np.stack([
+            np.clip(lum_rich + dr * 1.05, 0.0, 1.0),
+            np.clip(lum_rich + dg * 1.12, 0.0, 1.0),
+            np.clip(lum_rich + db * 0.96, 0.0, 1.0),
+        ], axis=-1)
+
+        # Gentle illustrated cel-gouache quantization blend (preserves 100% real land cover)
+        levels = 9.0
+        poster = np.round(rgb * levels) / levels
+        rgb = 0.72 * rgb + 0.28 * poster
+
+        # Detect real tundra / cold alpine barren ground from NE2 (high luminance, very low chroma)
+        chroma = np.max(lc_smooth, axis=-1) - np.min(lc_smooth, axis=-1)
+        real_tundra_barren = (
+            smoothstep(0.73, 0.81, lum)
+            * (1.0 - smoothstep(0.035, 0.085, chroma))
+            * smoothstep(42.0, 56.0, lat)
+        )
+    else:
+        rgb = np.broadcast_to(np.array([0.45, 0.67, 0.37], dtype=np.float32), (mh, mw, 3)).copy()
+        real_tundra_barren = np.zeros((mh, mw), dtype=np.float32)
+
+    # Snow & alpine frost: real glaciers + real SRTM high-elevation snowline + real northern
+    # tundra/Nordic/Hokkaido winter snow (shaped by elevation & NE2 tundra, not harsh bars)
+    alt_snow_thresh = 0.13 + 0.43 * (1.0 - smoothstep(26.0, 62.0, lat))
     alt_snow = smoothstep(alt_snow_thresh - 0.08, alt_snow_thresh + 0.10, elev)
 
-    alt_rock_thresh = alt_snow_thresh - 0.14
+    alt_rock_thresh = alt_snow_thresh - 0.13
     alt_rock = smoothstep(alt_rock_thresh - 0.06, alt_rock_thresh + 0.08, elev)
+
+    continental = smoothstep(18.0, 70.0, lon)
+    arctic_snow_lat = 64.0 - 5.2 * continental
+    # Elevation lowers the Nordic/Arctic snowline naturally (fjells & plateaus snowy, warm coasts green)
+    arctic_snow = smoothstep(
+        arctic_snow_lat - 2.4,
+        arctic_snow_lat + 2.4,
+        lat + elev * 14.0 + wobble * 0.75,
+    )
+    hokkaido_snow = (
+        smoothstep(42.0, 43.6, lat + elev * 6.0 + wobble * 0.4)
+        * (1.0 - smoothstep(45.8, 48.0, lat + wobble * 0.4))
+        * smoothstep(139.0, 141.5, lon + wobble * 0.5)
+        * (1.0 - smoothstep(146.0, 148.0, lon))
+        * 0.72
+    )
 
     snow_field = np.clip(
         np.maximum.reduce([
-            arctic_snow,
-            cold_soft * 0.92,
-            glac_soft * 1.20,
-            scandi_mtn_snow,
-            hokkaido_snow,
+            glac_soft * 1.25,
             alt_snow,
+            real_tundra_barren * 0.92,
+            arctic_snow * 0.88,
+            cold_soft * 0.82,
+            hokkaido_snow,
         ])
-        + (n2 - 0.5) * 0.10,
+        + (n2 - 0.5) * 0.08,
         0.0,
         1.0,
     )
 
-    c_meadow = np.array([0.45, 0.67, 0.37], dtype=np.float32)
-    c_meadow_hi = np.array([0.54, 0.73, 0.42], dtype=np.float32)
-    c_med = np.array([0.71, 0.73, 0.42], dtype=np.float32)
-    c_taiga = np.array([0.27, 0.50, 0.36], dtype=np.float32)
-    c_taiga_dk = np.array([0.21, 0.43, 0.33], dtype=np.float32)
-    c_jungle = np.array([0.21, 0.59, 0.34], dtype=np.float32)
-    c_jungle_dp = np.array([0.16, 0.50, 0.29], dtype=np.float32)
-    c_steppe = np.array([0.80, 0.72, 0.45], dtype=np.float32)
-    c_desert = np.array([0.90, 0.74, 0.46], dtype=np.float32)
-    c_desert_dp = np.array([0.83, 0.63, 0.37], dtype=np.float32)
     c_rock = np.array([0.56, 0.53, 0.57], dtype=np.float32)
     c_frost = np.array([0.78, 0.88, 0.93], dtype=np.float32)
     c_snow = np.array([0.92, 0.96, 0.98], dtype=np.float32)
     c_snow_hi = np.array([0.97, 0.99, 1.00], dtype=np.float32)
 
-    patch = cel_band(n2, 0.52, 0.06)[..., None]
-    rgb = c_meadow * (1.0 - patch) + c_meadow_hi * patch
-
-    w = cel_band(med_field, 0.45, 0.05)[..., None]
-    rgb = rgb * (1.0 - w) + c_med * w
-
-    w1 = cel_band(tropical_field, 0.42, 0.05)[..., None]
-    w2 = cel_band(tropical_field, 0.72, 0.05)[..., None]
-    rgb = rgb * (1.0 - w1) + c_jungle * w1
-    rgb = rgb * (1.0 - w2) + c_jungle_dp * w2
-
-    w1 = cel_band(taiga_field, 0.40, 0.05)[..., None]
-    w2 = cel_band(taiga_field, 0.72, 0.05)[..., None]
-    rgb = rgb * (1.0 - w1) + c_taiga * w1
-    rgb = rgb * (1.0 - w2) + c_taiga_dk * w2
-
-    w_st = cel_band(arid_field, 0.30, 0.045)[..., None]
-    w_ds = cel_band(arid_field, 0.50, 0.045)[..., None]
-    w_dp = cel_band(arid_field, 0.76, 0.05)[..., None]
-    rgb = rgb * (1.0 - w_st) + c_steppe * w_st
-    rgb = rgb * (1.0 - w_ds) + c_desert * w_ds
-    rgb = rgb * (1.0 - w_dp) + c_desert_dp * w_dp
-
-    w_rk = np.clip(alt_rock * 0.82, 0.0, 1.0)[..., None]
+    w_rk = np.clip(alt_rock * 0.75, 0.0, 1.0)[..., None]
     rgb = rgb * (1.0 - w_rk) + c_rock * w_rk
 
-    w_fr = cel_band(snow_field, 0.36, 0.04)[..., None]
-    w_sn = cel_band(snow_field, 0.54, 0.04)[..., None]
-    w_hi = cel_band(snow_field, 0.80, 0.045)[..., None]
+    w_fr = cel_band(snow_field, 0.42, 0.05)[..., None]
+    w_sn = cel_band(snow_field, 0.58, 0.05)[..., None]
+    w_hi = cel_band(snow_field, 0.82, 0.05)[..., None]
     rgb = rgb * (1.0 - w_fr) + c_frost * w_fr
     rgb = rgb * (1.0 - w_sn) + c_snow * w_sn
     rgb = rgb * (1.0 - w_hi) + c_snow_hi * w_hi
@@ -651,6 +667,7 @@ def render_map(
     glaciers_path: Optional[Path] = None,
     bathymetry_path: Optional[Path] = None,
     dem_path: Optional[Path] = None,
+    landcover_path: Optional[Path] = None,
     margin_x: float = 0.035,
     margin_y: float = 0.065,
 ) -> None:
@@ -779,7 +796,7 @@ def render_map(
     glacier_mask = rasterize_mask(glacier_rings, vp, mw, mh) if glacier_rings else np.zeros((mh, mw), dtype=np.float32)
 
     terrain_surf = build_25d_terrain_surface(
-        vp, mw, mh, land_mask, desert_mask, cold_mask, glacier_mask, dem_path
+        vp, mw, mh, land_mask, desert_mask, cold_mask, glacier_mask, dem_path, landcover_path
     )
 
     scale = width / 1920.0
@@ -1063,6 +1080,7 @@ def main() -> int:
     parser.add_argument("--glaciers", type=Path, default=None, help="Optional ne_50m_glaciated_areas.geojson")
     parser.add_argument("--bathymetry", type=Path, default=None, help="Optional ne_10m_bathymetry_K_200.geojson")
     parser.add_argument("--dem", type=Path, default=None, help="Optional equirectangular global elevation heightmap (NASA SRTM)")
+    parser.add_argument("--landcover", type=Path, default=None, help="Optional equirectangular Natural Earth II land-cover raster (.tif or .zip)")
     parser.add_argument("--width", type=int, default=5760, help="Output width in px (default: 5760)")
     parser.add_argument("--height", type=int, default=0, help="Output height in px (0 = exact padded hull aspect ratio)")
     args = parser.parse_args()
@@ -1080,6 +1098,7 @@ def main() -> int:
         glaciers_path=args.glaciers,
         bathymetry_path=args.bathymetry,
         dem_path=args.dem,
+        landcover_path=args.landcover,
     )
     return 0
 
