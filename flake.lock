@@ -347,11 +347,11 @@
         "rust-overlay": "rust-overlay_2"
       },
       "locked": {
-        "lastModified": 1796330653,
-        "narHash": "sha256-GQS5luEZDLVSl/SenIL1QwLHtBOmlGtCu8yCdqsX5BU=",
+        "lastModified": 1796331420,
+        "narHash": "sha256-ZsSou4UvpAn+SXGXFIV4TUFSteZFwflCH4ZzTqIWrKI=",
         "ref": "master",
-        "rev": "a0ecd9b95d3ede152bd6f27b324212aff18521d0",
-        "revCount": 13,
+        "rev": "112a51859dd098b3ebcb58a5ae4283d375bf9af6",
+        "revCount": 14,
         "type": "git",
         "url": "file:///home/jonas/workspace/freebuds-app"
       },
