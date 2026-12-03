@@ -263,6 +263,72 @@ echo "error: writing to file: Broken pipe" >&2; exit 1'
 done
 
 echo
+echo "## stall watchdog (RETRY_STALL_TIMEOUT / RETRY_STALL_POLL)"
+
+# 12. Silent hang on attempt 1, succeeds on attempt 2 -> killed, retried, exits 0, 2 calls.
+make_fake stall_then_ok '
+if [ "$n" -lt 2 ]; then exec sleep 30; fi
+echo built; exit 0'
+RETRY_STALL_TIMEOUT=2 RETRY_STALL_POLL=1 run_with_timeout 10 nix stall_then_ok build .#foo
+check "stall-then-ok exits 0" 0 "$RC"
+check "stall-then-ok retried once (2 calls)" 2 "$(calls stall_then_ok)"
+
+# 13. Chatty slow command (emits stderr every 1s for 4s with RETRY_STALL_TIMEOUT=2)
+#     -> NOT killed, exits 0, 1 call.
+make_fake chatty_slow '
+for i in 1 2 3 4; do
+  echo "building step $i" >&2
+  sleep 1
+done
+exit 0'
+RETRY_STALL_TIMEOUT=2 RETRY_STALL_POLL=1 run_with_timeout 10 nix chatty_slow build .#foo
+check "chatty-slow not killed (exits 0)" 0 "$RC"
+check "chatty-slow not retried (1 call)" 1 "$(calls chatty_slow)"
+
+# 14. Always stalls -> retried up to RETRY_MAX, exits non-zero (124).
+make_fake always_stall 'exec sleep 30'
+RETRY_MAX=3 RETRY_STALL_TIMEOUT=2 RETRY_STALL_POLL=1 run_with_timeout 15 nix always_stall build .#foo
+check "always-stall exhausts to rc 124" 124 "$RC"
+check "always-stall capped at RETRY_MAX (3 calls)" 3 "$(calls always_stall)"
+
+# 15. RETRY_STALL_TIMEOUT=0 -> watchdog disabled, silent command completing in 3s
+#     succeeds on 1 call.
+make_fake silent_disabled 'sleep 3; exit 0'
+RETRY_STALL_TIMEOUT=0 RETRY_STALL_POLL=1 run_with_timeout 10 nix silent_disabled build .#foo
+check "stall-timeout=0 disables watchdog (exits 0)" 0 "$RC"
+check "stall-timeout=0 not retried (1 call)" 1 "$(calls silent_disabled)"
+
+# 16. Fast command with piped stdout+stderr and long RETRY_STALL_POLL=60 suffers
+#     zero extra wait (watchdog kills its child sleep immediately and closes FDs).
+make_fake fast_piped 'echo "/nix/store/fast-out"; exit 0'
+t0=$SECONDS
+out=$( RETRY_STALL_TIMEOUT=120 RETRY_STALL_POLL=60 timeout 5 "$BASH_BIN" -c '
+  real="$1"; RETRY_KIND=nix; shift; source "$0" "$@"
+' "$BODY" "$tmp/fast_piped" build --print-out-paths .#foo 2>&1 )
+RC=$?
+dt=$(( SECONDS - t0 ))
+check "fast-piped with 60s poll exits 0 promptly" 0 "$RC"
+check "fast-piped stdout preserved" "/nix/store/fast-out" "$out"
+check "fast-piped had no extra wait (<3s)" 1 "$(( dt < 3 ))"
+
+# 17. SIGKILL escalation: command ignores SIGTERM on attempt 1 -> escalated to
+#     SIGKILL after RETRY_STALL_GRACE, then retried and succeeds on attempt 2.
+make_fake ignore_sigterm '
+if [ "$n" -lt 2 ]; then
+  trap "" TERM
+  i=0
+  while [ "$i" -lt 10 ]; do
+    sleep 1
+    i=$((i + 1))
+  done
+  exit 1
+fi
+echo recovered; exit 0'
+RETRY_STALL_TIMEOUT=2 RETRY_STALL_POLL=1 RETRY_STALL_GRACE=1 run_with_timeout 12 nix ignore_sigterm build .#foo
+check "ignore-sigterm escalated to SIGKILL and recovered (rc 0)" 0 "$RC"
+check "ignore-sigterm retried once (2 calls)" 2 "$(calls ignore_sigterm)"
+
+echo
 if [ "$fails" -eq 0 ]; then
   echo "All retry-body tests passed."
 else

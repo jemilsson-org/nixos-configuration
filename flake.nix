@@ -187,7 +187,7 @@
         assert sort (hosts on) == sort (hosts off ++ [ "nl1-builder" "nl1-builder-heavy" ]);
         assert !(builtins.elem "ssh-ng://nl1-builder" (subs on));
         assert builtins.elem dummyCache on.nix.settings.extra-trusted-public-keys;
-        assert lib.hasInfix "/bin/socat - OPENSSL:" on.programs.ssh.extraConfig;
+        assert lib.hasInfix "/bin/socat -T 900 - OPENSSL:" on.programs.ssh.extraConfig;
         assert lib.hasInfix "snihost=builder.decentgaming.io" on.programs.ssh.extraConfig;
         assert lib.hasInfix "commonname=builder.decentgaming.io" on.programs.ssh.extraConfig;
         assert lib.hasInfix "OPENSSL:175.110.121.112:443" on.programs.ssh.extraConfig;

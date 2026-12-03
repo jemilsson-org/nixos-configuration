@@ -20,12 +20,16 @@
 #   $real         absolute path to the real binary being wrapped
 #   $RETRY_KIND   "nix" or "nixos-rebuild" (selects which subcommands retry)
 #   "$@"          the invocation args (source preserves the caller's positionals)
-# Tools (mktemp/tail/grep/sleep) come from PATH; the wrappers prepend them and
+# Tools (mktemp/tail/grep/sleep/wc) come from PATH; the wrappers prepend them and
 # the test relies on the system PATH.
 #
 # Env overrides (used by the test to run fast and bounded):
-#   RETRY_MAX     max attempts (default 4)
-#   RETRY_DELAY   per-attempt backoff multiplier in seconds (default 15)
+#   RETRY_MAX            max attempts (default 4)
+#   RETRY_DELAY          per-attempt backoff multiplier in seconds (default 15)
+#   RETRY_STALL_TIMEOUT  kill + retry if stderr produces 0 new bytes for this
+#                        many seconds (default 1800 = 30 min; 0 disables)
+#   RETRY_STALL_POLL     stall watchdog poll interval in seconds (default 15)
+#   RETRY_STALL_GRACE    seconds between SIGTERM and SIGKILL on stall (default 5)
 
 # Allowlist of TRANSIENT remote-builder failures, taken verbatim from real
 # jester-side crash output (frequencies from Claude transcripts):
@@ -121,14 +125,28 @@ retry_main() {
   # (exec = zero overhead, preserves TTY/stdin/signals/exit).
   retry_wraps "$@" || exec "$real" "$@"
 
-  local max="${RETRY_MAX:-4}" attempt=1 err="" rc delay realpid="" tailpid=""
-  # Clean the in-flight capture file and children on Ctrl-C / SIGTERM (the
-  # in-loop rm only runs on a normal return); a clean Ctrl-C also aborts
+  local max="${RETRY_MAX:-4}" attempt=1 err="" stall_flag="" rc delay stalled=0
+  local realpid="" tailpid="" watchpid=""
+  local stall_timeout="${RETRY_STALL_TIMEOUT:-1800}"
+  local stall_poll="${RETRY_STALL_POLL:-15}"
+  local stall_grace="${RETRY_STALL_GRACE:-5}"
+  if [ "$stall_timeout" -gt 0 ]; then
+    if [ "$stall_poll" -le 0 ]; then
+      stall_poll=1
+    elif [ "$stall_poll" -gt "$stall_timeout" ]; then
+      stall_poll=$stall_timeout
+    fi
+  fi
+
+  # Clean the in-flight capture/sentinel files and children on Ctrl-C / SIGTERM
+  # (the in-loop rm only runs on a normal return); a clean Ctrl-C also aborts
   # immediately rather than spinning the retry loop.
-  trap 'kill "$realpid" "$tailpid" 2>/dev/null; rm -f "$err"; exit 130' INT TERM
+  trap 'kill "$watchpid" "$realpid" "$tailpid" 2>/dev/null; rm -f "$err" "$stall_flag"; exit 130' INT TERM
 
   while :; do
     err=$(mktemp)
+    stall_flag=""
+    stalled=0
     # Capture stderr to a plain FILE, never a pipe: a pipe's write fd is
     # inherited by every grandchild $real forks, including the ssh -M
     # ControlMaster mux nix keeps alive for ssh-ng://builder@closure-build. If
@@ -150,8 +168,60 @@ retry_main() {
     realpid=$!
     tail -n +1 -f --pid="$realpid" "$err" >&2 &
     tailpid=$!
+    # Output-silence (stall) watchdog: nix.settings.max-silent-time only bounds
+    # local builds, not remote `nix __build-remote` sessions, and SSH keepalives
+    # reset socat's -T timer indefinitely when remote sshd is still alive. If
+    # $err grows by 0 bytes for stall_timeout seconds while $realpid is running,
+    # mark $stall_flag, SIGTERM $realpid (escalating to SIGKILL after
+    # stall_grace) so nix-daemon tears down wedged remote sessions cleanly, and
+    # let the retry loop re-attempt.
+    # The watchdog closes stdin/stdout and traps TERM/INT to kill its child
+    # `sleep` immediately, so fast commands and `$(nix build ...)` pipelines
+    # suffer zero extra wait.
+    watchpid=""
+    if [ "$stall_timeout" -gt 0 ]; then
+      stall_flag=$(mktemp)
+      (
+        sleeppid=""
+        trap 'kill "$sleeppid" 2>/dev/null; wait "$sleeppid" 2>/dev/null; exit 0' TERM INT
+        last_size=0
+        elapsed=0
+        while :; do
+          sleep "$stall_poll" 2>/dev/null &
+          sleeppid=$!
+          wait "$sleeppid" 2>/dev/null || break
+          kill -0 "$realpid" 2>/dev/null || break
+          size=$(wc -c <"$err" 2>/dev/null) || break
+          size=${size//[[:space:]]/}
+          if [ "$size" != "$last_size" ]; then
+            last_size=$size
+            elapsed=0
+            continue
+          fi
+          elapsed=$(( elapsed + stall_poll ))
+          if [ "$elapsed" -ge "$stall_timeout" ]; then
+            echo 1 >"$stall_flag"
+            echo "retry: no output for ${stall_timeout}s (stalled); killing pid $realpid" >&2
+            kill -TERM "$realpid" 2>/dev/null || break
+            sleep "$stall_grace" 2>/dev/null &
+            sleeppid=$!
+            wait "$sleeppid" 2>/dev/null || break
+            if kill -0 "$realpid" 2>/dev/null; then
+              echo "retry: pid $realpid ignored SIGTERM after ${stall_grace}s; sending SIGKILL" >&2
+              kill -KILL "$realpid" 2>/dev/null
+            fi
+            break
+          fi
+        done
+      ) </dev/null >/dev/null &
+      watchpid=$!
+    fi
     wait "$realpid"
     rc=$?
+    if [ -n "$watchpid" ]; then
+      kill "$watchpid" 2>/dev/null
+      wait "$watchpid" 2>/dev/null
+    fi
     # Don't wait out tail's own --pid poll interval (up to ~1s per attempt):
     # $err already has the full output by the time $real has exited (its
     # writes are synchronous appends, and tail -f follows via inotify), so the
@@ -159,17 +229,28 @@ retry_main() {
     # is a display-only optimization; retry_is_transient reads $err directly.
     kill "$tailpid" 2>/dev/null
     wait "$tailpid" 2>/dev/null
+    realpid="" tailpid="" watchpid=""
+    if [ -n "$stall_flag" ] && [ -s "$stall_flag" ]; then
+      stalled=1
+    fi
     if [ "$rc" -eq 0 ]; then
-      rm -f "$err"
+      rm -f "$err" "$stall_flag"
       return 0
     fi
-    if [ "$attempt" -ge "$max" ] || ! retry_is_transient "$err"; then
-      rm -f "$err"
+    if [ "$attempt" -ge "$max" ] || { [ "$stalled" -eq 0 ] && ! retry_is_transient "$err"; }; then
+      rm -f "$err" "$stall_flag"
+      if [ "$stalled" -eq 1 ]; then
+        return 124
+      fi
       return "$rc"
     fi
-    rm -f "$err"
+    rm -f "$err" "$stall_flag"
     delay=$(( attempt * ${RETRY_DELAY:-15} ))
-    echo "retry: transient remote-builder failure (attempt $attempt/$max, rc=$rc); retrying in ${delay}s" >&2
+    if [ "$stalled" -eq 1 ]; then
+      echo "retry: stalled build killed after ${stall_timeout}s silence (attempt $attempt/$max, rc=$rc); retrying in ${delay}s" >&2
+    else
+      echo "retry: transient remote-builder failure (attempt $attempt/$max, rc=$rc); retrying in ${delay}s" >&2
+    fi
     sleep "$delay"
     attempt=$(( attempt + 1 ))
   done
