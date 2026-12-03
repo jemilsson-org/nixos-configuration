@@ -392,6 +392,7 @@
           waybarWrapper = findPkg "waybar-session-wrapper";
           niriMonitorSetup = findPkg "niri-monitor-setup";
           niriMonitorEvents = findPkg "niri-monitor-events";
+          niriMinimap = findPkg "niri-minimap";
           hyprMonitorSetup = findPkg "hypr-monitor-setup";
           niriPkg = cfg.programs.niri.package;
         in
@@ -406,13 +407,16 @@
         assert builtins.elem "niri.service" cfg.systemd.user.services.fafnir.wantedBy;
         assert builtins.elem "hyprland-session.target" cfg.systemd.user.services.fafnir-passkey.wantedBy;
         assert builtins.elem "niri.service" cfg.systemd.user.services.fafnir-passkey.wantedBy;
+        assert builtins.elem "niri.service" cfg.systemd.user.services.niri-minimap.wantedBy;
+        assert !(builtins.elem "hyprland-session.target" cfg.systemd.user.services.niri-minimap.wantedBy);
         pkgs.runCommand "jester-niri-session-test"
-          { nativeBuildInputs = [ pkgs.bash pkgs.shellcheck pkgs.python3 ]; } ''
+          { nativeBuildInputs = [ pkgs.bash pkgs.shellcheck (pkgs.python3.withPackages (ps: [ ps.pycairo ])) ]; } ''
           set -euo pipefail
           shellcheck -s bash ${sessionDpms}/bin/session-dpms
           shellcheck -s bash ${waybarWrapper}/bin/waybar-session-wrapper
           shellcheck -s bash ${niriMonitorSetup}/bin/niri-monitor-setup
           shellcheck -s bash ${niriMonitorEvents}/bin/niri-monitor-events
+          shellcheck -s bash ${niriMinimap}/bin/niri-minimap
 
           fakebin=$(mktemp -d)
           cat > "$fakebin/fake-niri" <<'EOF'
@@ -661,6 +665,85 @@ finally:
 lines = open(evlog).read().splitlines()
 assert lines == ["setup", "tuner"], f"expected single debounced run, got {lines}"
 PYEOF
+
+          # niri-minimap: unit-test state machine, scene geometry, viewport math, and Cairo rendering
+          python3 - "${./machines/jester/niri-minimap.py}" <<'PYEOF'
+import cairo, importlib.util, sys
+spec = importlib.util.spec_from_file_location("niri_minimap", sys.argv[1])
+mm = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mm)
+
+assert mm.short_app_label("chromium-browser") == "chrome"
+assert mm.short_app_label(".blueman-manager-wrapped") == "bt"
+assert mm.short_app_label("org.example.MyApp") == "myapp"
+assert mm.col_letter(1) == "A"
+assert mm.col_letter(5) == "E"
+assert mm.col_letter(26) == "Z"
+assert mm.col_letter(27) == "AA"
+
+st = mm.MinimapState()
+st.set_outputs({"eDP-1": {"logical": {"width": 1920, "height": 1200}}})
+
+# Initial seed must not flash HUD
+_, show = st.apply_event({"WorkspacesChanged": {"workspaces": [
+    {"id": 1, "idx": 1, "name": None, "output": "eDP-1", "is_active": True, "is_focused": True, "is_urgent": False},
+    {"id": 2, "idx": 2, "name": None, "output": "eDP-1", "is_active": False, "is_focused": False, "is_urgent": False},
+]}})
+assert not show
+_, show = st.apply_event({"WindowsChanged": {"windows": [
+    {"id": 10, "title": "Tab", "app_id": "chromium-browser", "workspace_id": 1, "is_focused": False, "is_floating": False, "is_urgent": False,
+     "layout": {"pos_in_scrolling_layout": [1, 1], "tile_size": [1920.0, 1166.0], "tile_pos_in_workspace_view": [-961.0, 34.0]}},
+    {"id": 11, "title": "term", "app_id": "kitty", "workspace_id": 1, "is_focused": True, "is_floating": False, "is_urgent": False,
+     "layout": {"pos_in_scrolling_layout": [2, 1], "tile_size": [957.0, 580.0], "tile_pos_in_workspace_view": [961.0, 36.0]}},
+    {"id": 12, "title": "logs", "app_id": "kitty", "workspace_id": 1, "is_focused": False, "is_floating": False, "is_urgent": False,
+     "layout": {"pos_in_scrolling_layout": [2, 2], "tile_size": [957.0, 580.0], "tile_pos_in_workspace_view": [961.0, 618.0]}},
+    {"id": 13, "title": "run", "app_id": "synapse", "workspace_id": 1, "is_focused": False, "is_floating": True, "is_urgent": False,
+     "layout": {"pos_in_scrolling_layout": None, "tile_size": [600.0, 200.0], "tile_pos_in_workspace_view": [660.0, 500.0]}},
+]}})
+assert not show
+
+# Pure title update must NOT flash HUD
+_, show = st.apply_event({"WindowOpenedOrChanged": {"window": {
+    "id": 10, "title": "New Title", "app_id": "chromium-browser", "workspace_id": 1, "is_focused": False, "is_floating": False, "is_urgent": False,
+    "layout": {"pos_in_scrolling_layout": [1, 1], "tile_size": [1920.0, 1166.0], "tile_pos_in_workspace_view": [-961.0, 34.0]},
+}}})
+assert not show
+
+# Focus change MUST trigger HUD
+_, show = st.apply_event({"WindowFocusChanged": {"id": 10}})
+assert show and st.focused_window_id == 10
+
+scene = mm.compute_scene(st)
+assert scene is not None and scene.output_name == "eDP-1"
+# Empty inactive workspace 2 should be trimmed
+assert len(scene.rows) == 1
+row = scene.rows[0]
+assert row.active and row.viewport is not None
+assert row.badge == "1A", row.badge
+# 3 tiled + 1 floating tile
+assert len(row.tiles) == 4
+assert sum(1 for t in row.tiles if t.floating) == 1
+assert [t.coord for t in row.tiles if not t.floating] == ["A", "B", "B"]
+# Focus column 2 -> badge becomes 1B and Waybar emits 1B
+_, show2 = st.apply_event({"WindowFocusChanged": {"id": 11}})
+assert show2
+wb = mm.format_waybar(st)
+assert wb["text"] == "1B", wb
+assert "[B:kitty]" in wb["tooltip"], wb
+# Viewport bracket should start ~halfway across column 1 (since tile_pos_in_workspace_view x=-961)
+col1 = row.tiles[0]
+vp_x, _, vp_w, _ = row.viewport
+assert vp_x > col1.x + col1.w * 0.4 and vp_x < col1.x + col1.w * 0.6, (col1, row.viewport)
+
+# Render to real Cairo surface and verify non-empty output
+surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, scene.width, scene.height)
+cr = cairo.Context(surf)
+mm.draw_scene(cr, scene)
+assert any(b != 0 for b in surf.get_data()), "minimap rendered empty pixels"
+PYEOF
+
+          # Verify niri-minimap wrapper resolves GTK4 + Gtk4LayerShell typelibs
+          ${niriMinimap}/bin/niri-minimap --help >/dev/null
 
           touch "$out"
         '';

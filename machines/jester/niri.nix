@@ -100,6 +100,31 @@ let
       done
     '';
   };
+
+  niri-minimap-py = pkgs.writers.writePython3 "niri-minimap-py"
+    {
+      libraries = with pkgs.python3Packages; [ pygobject3 pycairo ];
+      flakeIgnore = [ "E501" "W503" "W504" ];
+    }
+    (builtins.readFile ./niri-minimap.py);
+
+  niri-minimap-typelibs = lib.makeSearchPath "lib/girepository-1.0" [
+    pkgs.gtk4
+    pkgs.gtk4-layer-shell
+    pkgs.pango.out
+    pkgs.gdk-pixbuf
+    pkgs.graphene
+    pkgs.harfbuzz
+    pkgs.gobject-introspection
+  ];
+
+  niri-minimap = pkgs.writeShellScriptBin "niri-minimap" ''
+    set -euo pipefail
+    export GDK_BACKEND=wayland
+    export GI_TYPELIB_PATH="${niri-minimap-typelibs}''${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}"
+    export LD_PRELOAD="${pkgs.gtk4-layer-shell}/lib/libgtk4-layer-shell.so''${LD_PRELOAD:+:$LD_PRELOAD}"
+    exec ${niri-minimap-py} "$@"
+  '';
 in
 {
   # Run our multi-seat Niri fork alongside Hyprland so ReGreet offers both sessions at login.
@@ -125,7 +150,21 @@ in
     waybar-session-wrapper
     niri-monitor-setup
     niri-monitor-events
+    niri-minimap
   ];
+
+  # Auto-hiding HUD minimap overlay (runs only under Niri, zero idle CPU).
+  systemd.user.services.niri-minimap = {
+    description = "Niri auto-hiding HUD minimap overlay";
+    partOf = [ "niri.service" ];
+    after = [ "niri.service" ];
+    wantedBy = [ "niri.service" ];
+    serviceConfig = {
+      ExecStart = "${niri-minimap}/bin/niri-minimap";
+      Restart = "on-failure";
+      RestartSec = 2;
+    };
+  };
 
   # Select ~/.config/waybar/config-niri.jsonc under Niri and keep the default
   # ~/.config/waybar/config.jsonc untouched under Hyprland. Drop-in ExecStart
