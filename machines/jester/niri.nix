@@ -226,8 +226,8 @@ in
     niri-minimap
   ];
 
-  # High-res 2.5D Eurasia + Iceland illustrated relief map spanning all monitors & workspaces
-  # (Iceland, Portugal, Ireland, Norway, Sweden, UAE, Thailand, Philippines, Singapore, Japan).
+  # High-res 2.5D Eurasia illustrated relief map spanning all monitors & workspaces
+  # (Portugal, Ireland, Norway, Sweden, UAE, Thailand, Philippines, Singapore, Japan; North up).
   environment.etc."wallpapers/eurasia-map.png".source = eurasia-map;
 
   # Select ~/.config/waybar/config-niri.jsonc under Niri and keep the default

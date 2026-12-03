@@ -1,18 +1,19 @@
-"""Render a high-resolution 2.5D illustrated relief map of Eurasia + Iceland.
+"""Render a high-resolution 2.5D illustrated relief map of Eurasia.
 
 Projection ("Bimodal S-Curve Cylindrical Focus"):
   - Strictly cylindrical in latitude (X depends only on longitude,
     Y = -Y_base(lat) + S(lon) -> dX/dlat == 0), so North is EXACTLY straight up
-    everywhere (Sweden, Thailand, Iceland, Portugal, Japan, etc.).
+    everywhere (Sweden, Thailand, Portugal, Japan, etc.).
   - Strong bimodal focus gives generous scale to Europe/Sweden and
     Southeast Asia/Thailand while gently compressing the sparse Central Asian
-    interior and the North Atlantic gap between Iceland and Ireland.
+    interior.
   - Smooth flat-plateau S-shift aligns Europe horizontally with Southeast/East
     Asia, dropping the empty Africa (bottom-left) and Arctic Siberia
     (top-right) corners while keeping ~0 shear in Europe and SE Asia.
-  - Framed with clean margins around all 10 core countries (Iceland, Portugal,
-    Ireland, Norway, Sweden, UAE, Thailand, Philippines, Singapore, Japan;
-    distant minor island groups excluded).
+  - Framed with clean margins around the 9 core countries (Portugal, Ireland,
+    Norway, Sweden, UAE, Thailand, Philippines, Singapore, Japan; distant minor
+    island groups excluded), with the left edge strictly east of Iceland so no
+    part of Iceland appears in frame.
 
 Visual layers (bottom to top):
   1. Two-tone illustrated ocean (turquoise continental shelf + deep marine sea).
@@ -48,7 +49,6 @@ Image.MAX_IMAGE_PIXELS = None
 
 # Countries whose core territories constrain the bounding hull
 HULL_ISO3 = {
-    "ISL",  # Iceland
     "PRT",  # Portugal
     "IRL",  # Ireland
     "NOR",  # Norway
@@ -63,7 +63,6 @@ HULL_ISO3 = {
 # Core geographic bounds per hull country to exclude distant minor island groups
 # (Azores, Madeira, Svalbard, Jan Mayen, distant Pacific islets, etc.).
 CORE_BOUNDS = {
-    "ISL": (-25.0, -13.0, 63.0, 67.0),
     "PRT": (-10.0, -6.0, 36.5, 42.5),
     "IRL": (-11.0, -5.0, 51.0, 55.6),
     "NOR": (4.0, 32.0, 57.5, 71.5),
@@ -112,7 +111,6 @@ def _sx_density(lon: float) -> float:
         + 0.50 * math.exp(-((lon - 12.0) / 20.0) ** 2)   # Strong Europe / Sweden focus
         + 0.62 * math.exp(-((lon - 106.0) / 24.0) ** 2)  # Strong Thailand / SE Asia focus
         - 0.30 * math.exp(-((lon - 64.0) / 18.0) ** 2)   # Compress sparse Central Asia
-        - 0.32 * math.exp(-((lon + 16.0) / 8.0) ** 2)    # Compress empty Atlantic gap to Iceland
     )
 
 
@@ -175,27 +173,19 @@ def inverse_raw_grid(
 
 
 class Viewport:
-    """Maps raw projected coordinates to pixel coordinates with clean margins."""
+    """Maps raw projected coordinates to pixel coordinates with clean asymmetric margins."""
 
     def __init__(
         self,
-        min_x: float,
-        max_x: float,
-        min_y: float,
-        max_y: float,
+        bx0: float,
+        bx1: float,
+        by0: float,
+        by1: float,
         width: int,
         height: int,
-        margin_x_frac: float = 0.045,
-        margin_y_frac: float = 0.075,
     ) -> None:
         self.width = width
         self.height = height
-        span_x = max_x - min_x
-        span_y = max_y - min_y
-        pad_x = span_x * margin_x_frac
-        pad_y = span_y * margin_y_frac
-        bx0, bx1 = min_x - pad_x, max_x + pad_x
-        by0, by1 = min_y - pad_y, max_y + pad_y
         scale = min(width / (bx1 - bx0), height / (by1 - by0))
         vis_w = width / scale
         vis_h = height / scale
@@ -675,6 +665,7 @@ def render_map(
     max_y = float("-inf")
 
     hull_rings: List[List[List[float]]] = []
+    iceland_rings: List[List[List[float]]] = []
     all_rings: List[List[List[float]]] = []
 
     for feat in features:
@@ -686,6 +677,8 @@ def render_map(
             found.add(iso)
         for ring in iter_rings(geom):
             all_rings.append(ring)
+            if iso == "ISL":
+                iceland_rings.append(ring)
             if is_hull and ring_in_core(iso, ring):
                 for pt in ring:
                     rx, ry = project_raw(pt[0], pt[1])
@@ -703,13 +696,26 @@ def render_map(
     if missing:
         raise ValueError(f"Missing target countries in GeoJSON: {sorted(missing)}")
 
-    # Derive canvas height from the padded hull bounding box so all 4 margins are balanced
-    padded_w = (max_x - min_x) * (1.0 + 2.0 * margin_x)
-    padded_h = (max_y - min_y) * (1.0 + 2.0 * margin_y)
-    if height is None or height <= 0:
-        height = max(1, int(round(width * padded_h / padded_w)))
+    # Add clean margins on all sides while keeping the left edge strictly east of Iceland
+    span_x = max_x - min_x
+    span_y = max_y - min_y
+    bx0 = min_x - span_x * margin_x
+    iceland_east_x = max(
+        (project_raw(pt[0], pt[1])[0] for r in iceland_rings for pt in r),
+        default=float("-inf"),
+    )
+    # Keep well east of Iceland's easternmost cape so neither land nor surf glow enters frame
+    min_allowed_x0 = project_raw(-12.3, 65.0)[0]
+    if iceland_east_x > float("-inf"):
+        bx0 = max(bx0, iceland_east_x + 1.35, min_allowed_x0)
+    bx1 = max_x + span_x * margin_x
+    by0 = min_y - span_y * margin_y
+    by1 = max_y + span_y * margin_y
 
-    vp = Viewport(min_x, max_x, min_y, max_y, width, height, margin_x_frac=margin_x, margin_y_frac=margin_y)
+    if height is None or height <= 0:
+        height = max(1, int(round(width * (by1 - by0) / (bx1 - bx0))))
+
+    vp = Viewport(bx0, bx1, by0, by1, width, height)
 
     eps = 1e-3
     for ring in hull_rings:
@@ -717,6 +723,13 @@ def render_map(
             px, py = vp.project(pt[0], pt[1])
             if not (-eps <= px <= width + eps and -eps <= py <= height + eps):
                 raise ValueError(f"Target country point outside canvas: ({px}, {py}) from {pt}")
+
+    # Guarantee zero pixels of Iceland appear in frame
+    for ring in iceland_rings:
+        for pt in ring:
+            px, py = vp.project(pt[0], pt[1])
+            if px > -12.0 * (width / 1920.0) and 0.0 <= py <= height:
+                raise ValueError(f"Iceland point leaked into frame: ({px}, {py}) from {pt}")
 
     visible_rings = [
         ring for ring in all_rings
