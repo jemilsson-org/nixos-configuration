@@ -41,9 +41,19 @@
   services = {
     openssh = {
       enable = true;
+      hostKeys = lib.mkDefault [
+        { type = "mldsa44-ed25519"; path = "/etc/ssh/ssh_host_mldsa44_ed25519_key"; }
+        { type = "ed25519"; path = "/etc/ssh/ssh_host_ed25519_key"; }
+      ];
       settings = {
         PermitRootLogin = "no";
         PasswordAuthentication = false;
+        KbdInteractiveAuthentication = false;
+        KexAlgorithms = lib.mkDefault [
+          "sntrup761x25519-sha512"
+          "mlkem768x25519-sha256"
+          "sntrup761x25519-sha512@openssh.com"
+        ];
       };
     };
     journald = {

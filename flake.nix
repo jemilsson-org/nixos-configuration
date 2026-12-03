@@ -450,5 +450,162 @@ EOF
           touch "$out"
         '';
 
+      # Hermetic check for post-quantum OpenSSH hardening (config/base.nix):
+      # verifies jester's rendered sshd_config/ssh_config, validates sshd -T and
+      # ssh -G, and runs an in-process loopback sshd + ssh -vv handshake probe.
+      # Run: nix build .#checks.x86_64-linux.pq-openssh
+      checks.x86_64-linux.pq-openssh =
+        let
+          jesterCfg = self.nixosConfigurations.jester.config;
+          sshdConfig = jesterCfg.environment.etc."ssh/sshd_config".source;
+          sshConfig = jesterCfg.environment.etc."ssh/ssh_config".source;
+        in
+        pkgs.runCommand "pq-openssh-test"
+          { nativeBuildInputs = [ pkgs.openssh ]; } ''
+          set -euo pipefail
+
+          sshd_raw=${sshdConfig}
+          ssh_raw=${sshConfig}
+
+          # 1. Raw sshd_config invariants
+          for line in \
+            "HostKey /etc/ssh/ssh_host_mldsa44_ed25519_key" \
+            "HostKey /etc/ssh/ssh_host_ed25519_key" \
+            "KexAlgorithms sntrup761x25519-sha512,mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com" \
+            "KbdInteractiveAuthentication no" \
+            "PasswordAuthentication no" \
+            "PermitRootLogin no"; do
+            if ! grep -qxF "$line" "$sshd_raw"; then
+              echo "pq-openssh: missing expected line in sshd_config: $line" >&2
+              cat "$sshd_raw" >&2
+              exit 1
+            fi
+          done
+
+          # 2. Generate throwaway host keys, rewrite HostKey paths, validate sshd -T
+          work="$TMPDIR/pq-openssh"
+          mkdir -p "$work"
+          export HOME="$work/home"
+          mkdir -p "$HOME/.ssh"
+
+          ssh-keygen -q -t mldsa44-ed25519 -N "" -f "$work/ssh_host_mldsa44_ed25519_key"
+          ssh-keygen -q -t ed25519 -N "" -f "$work/ssh_host_ed25519_key"
+          sed \
+            -e "s|/etc/ssh/ssh_host_mldsa44_ed25519_key|$work/ssh_host_mldsa44_ed25519_key|g" \
+            -e "s|/etc/ssh/ssh_host_ed25519_key|$work/ssh_host_ed25519_key|g" \
+            "$sshd_raw" > "$work/sshd_config"
+
+          sshd_t=$(sshd -T -f "$work/sshd_config")
+          if ! printf '%s\n' "$sshd_t" | grep -iqE '^kexalgorithms sntrup761x25519-sha512,mlkem768x25519-sha256,sntrup761x25519-sha512@openssh\.com$'; then
+            echo "pq-openssh: sshd -T kexalgorithms is not strictly PQ-only:" >&2
+            printf '%s\n' "$sshd_t" | grep -i '^kexalgorithms ' >&2 || true
+            exit 1
+          fi
+
+          # 3. Validate client ssh -G defaults from rendered ssh_config.
+          # In the Nix sandbox, /nix/store files map to overflowuid (nobody), so
+          # OpenSSH's Include ownership check rejects /nix/store Include targets.
+          # Assert the raw ssh_config lines directly, then stage ssh_config and
+          # its Included files in $work (owned by the sandbox user, mode 0600).
+          for line in \
+            "HostKeyAlgorithms ^ssh-mldsa44-ed25519-cert,ssh-mldsa44-ed25519" \
+            "KexAlgorithms ^sntrup761x25519-sha512,mlkem768x25519-sha256"; do
+            if ! grep -qxF "$line" "$ssh_raw"; then
+              echo "pq-openssh: missing expected line in ssh_config: $line" >&2
+              cat "$ssh_raw" >&2
+              exit 1
+            fi
+          done
+
+          mkdir -p "$work/includes"
+          cp "$ssh_raw" "$work/ssh_config"
+          chmod 0600 "$work/ssh_config"
+          inc_idx=0
+          while IFS= read -r inc_path; do
+            inc_idx=$((inc_idx + 1))
+            dst="$work/includes/$inc_idx-$(basename "$inc_path")"
+            cp "$inc_path" "$dst"
+            chmod 0600 "$dst"
+            sed -i "s|Include $inc_path|Include $dst|g" "$work/ssh_config"
+          done < <(awk '/^Include / { print $2 }' "$ssh_raw")
+
+          if ! ssh_g=$(ssh -F "$work/ssh_config" -G localhost 2>&1); then
+            echo "pq-openssh: ssh -G failed:" >&2
+            printf '%s\n' "$ssh_g" >&2
+            exit 1
+          fi
+          if ! printf '%s\n' "$ssh_g" | grep -qE '^hostkeyalgorithms ssh-mldsa44-ed25519-cert,ssh-mldsa44-ed25519(,|$)'; then
+            echo "pq-openssh: ssh -G hostkeyalgorithms does not start with ssh-mldsa44-ed25519-cert,ssh-mldsa44-ed25519:" >&2
+            printf '%s\n' "$ssh_g" | grep '^hostkeyalgorithms ' >&2 || true
+            exit 1
+          fi
+          if ! printf '%s\n' "$ssh_g" | grep -qE '^kexalgorithms sntrup761x25519-sha512,mlkem768x25519-sha256(,|$)'; then
+            echo "pq-openssh: ssh -G kexalgorithms does not start with sntrup761x25519-sha512,mlkem768x25519-sha256:" >&2
+            printf '%s\n' "$ssh_g" | grep '^kexalgorithms ' >&2 || true
+            exit 1
+          fi
+
+          # 4. In-process loopback sshd + ssh -vv handshake probe
+          mkdir -p "$work/empty"
+          chmod 0755 "$work/empty"
+          cat > "$work/passwd" <<EOF
+root:x:0:0:root:/root:/bin/sh
+$(id -un):x:$(id -u):$(id -g)::$HOME:/bin/sh
+sshd:x:$(id -u):$(id -g)::$work/empty:/bin/false
+EOF
+
+          port=22229
+          LD_PRELOAD="${pkgs.libredirect}/lib/libredirect.so" \
+          NIX_REDIRECTS="/etc/passwd=$work/passwd:/var/empty=$work/empty" \
+          "$(command -v sshd)" -d -f "$work/sshd_config" \
+            -o "ListenAddress=127.0.0.1:$port" \
+            -o "PidFile=$work/sshd.pid" \
+            -o "UsePAM=no" \
+            -o "StrictModes=no" >"$work/sshd.log" 2>&1 &
+          sshd_pid=$!
+          trap 'kill "$sshd_pid" 2>/dev/null || true' EXIT
+
+          ready=0
+          for _ in $(seq 1 50); do
+            if grep -q "Server listening on 127.0.0.1 port $port" "$work/sshd.log" 2>/dev/null; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$sshd_pid" 2>/dev/null; then
+              break
+            fi
+            sleep 0.05
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "pq-openssh: sshd failed to listen on 127.0.0.1:$port" >&2
+            cat "$work/sshd.log" >&2
+            wait "$sshd_pid" || echo "pq-openssh: sshd exited with $?" >&2
+            exit 1
+          fi
+
+          ssh -F "$work/ssh_config" -vv \
+            -p "$port" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=no \
+            -o UserKnownHostsFile=/dev/null \
+            -o PreferredAuthentications=none \
+            127.0.0.1 >"$work/ssh.log" 2>&1 || true
+
+          if ! grep -q 'kex: algorithm: sntrup761x25519-sha512' "$work/ssh.log"; then
+            echo "pq-openssh: missing expected PQ KEX in ssh -vv log" >&2
+            cat "$work/ssh.log" >&2
+            cat "$work/sshd.log" >&2
+            exit 1
+          fi
+          if ! grep -q 'Server host key: ssh-mldsa44-ed25519' "$work/ssh.log"; then
+            echo "pq-openssh: missing expected PQ host key in ssh -vv log" >&2
+            cat "$work/ssh.log" >&2
+            cat "$work/sshd.log" >&2
+            exit 1
+          fi
+
+          touch "$out"
+        '';
+
     };
 }
