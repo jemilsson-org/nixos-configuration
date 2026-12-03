@@ -234,7 +234,7 @@ in
   ];
 
   # High-res 2.5D Eurasia illustrated relief map spanning all monitors & workspaces
-  # (Portugal, Ireland, Norway, Sweden, UAE, Thailand, Philippines, Singapore, Japan; North up).
+  # (Norway, Sweden, Finland, Thailand, Cambodia, Laos; North up).
   environment.etc."wallpapers/eurasia-map.png".source = eurasia-map;
 
   # Select ~/.config/waybar/config-niri.jsonc under Niri and keep the default

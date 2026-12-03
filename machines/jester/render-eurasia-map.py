@@ -3,17 +3,16 @@
 Projection ("Bimodal S-Curve Cylindrical Focus"):
   - Strictly cylindrical in latitude (X depends only on longitude,
     Y = -Y_base(lat) + S(lon) -> dX/dlat == 0), so North is EXACTLY straight up
-    everywhere (Sweden, Thailand, Portugal, Japan, etc.).
-  - Strong bimodal focus gives generous scale to Europe/Sweden and
-    Southeast Asia/Thailand while gently compressing the sparse Central Asian
+    everywhere (Norway, Sweden, Finland, Thailand, Cambodia, Laos).
+  - Strong bimodal focus gives generous scale to Norway/Sweden/Finland and
+    Thailand/Laos/Cambodia while gently compressing the sparse Central Asian
     interior.
-  - Smooth flat-plateau S-shift aligns Europe horizontally with Southeast/East
-    Asia, dropping the empty Africa (bottom-left) and Arctic Siberia
-    (top-right) corners while keeping ~0 shear in Europe and SE Asia.
-  - Framed with clean margins around the 9 core countries (Portugal, Ireland,
-    Norway, Sweden, UAE, Thailand, Philippines, Singapore, Japan; distant minor
-    island groups excluded), with the left edge strictly east of Iceland so no
-    part of Iceland appears in frame.
+  - Smooth flat-plateau S-shift aligns Nordics horizontally with mainland
+    Southeast Asia, dropping the empty Africa (bottom-left) and Arctic Siberia
+    (top-right) corners while keeping ~0 shear in the Nordics and SE Asia.
+  - Framed with clean margins around the 6 core countries (Norway, Sweden,
+    Finland, Thailand, Cambodia, Laos; distant minor island groups excluded),
+    with Iceland strictly outside the frame.
 
 Visual layers (bottom to top):
   1. Two-tone illustrated ocean (turquoise continental shelf + deep marine sea).
@@ -51,29 +50,23 @@ Image.MAX_IMAGE_PIXELS = None
 
 # Countries whose core territories constrain the bounding hull
 HULL_ISO3 = {
-    "PRT",  # Portugal
-    "IRL",  # Ireland
     "NOR",  # Norway
     "SWE",  # Sweden
-    "ARE",  # United Arab Emirates
+    "FIN",  # Finland
     "THA",  # Thailand
-    "PHL",  # Philippines
-    "SGP",  # Singapore
-    "JPN",  # Japan
+    "KHM",  # Cambodia
+    "LAO",  # Laos
 }
 
 # Core geographic bounds per hull country to exclude distant minor island groups
-# (Azores, Madeira, Svalbard, Jan Mayen, distant Pacific islets, etc.).
+# (Svalbard, Jan Mayen, etc.).
 CORE_BOUNDS = {
-    "PRT": (-10.0, -6.0, 36.5, 42.5),
-    "IRL": (-11.0, -5.0, 51.0, 55.6),
     "NOR": (4.0, 32.0, 57.5, 71.5),
     "SWE": (10.5, 24.5, 55.0, 69.5),
-    "ARE": (51.0, 57.0, 22.0, 26.5),
+    "FIN": (19.0, 32.0, 59.5, 70.5),
     "THA": (97.0, 106.0, 5.5, 20.6),
-    "PHL": (116.5, 127.0, 4.5, 21.5),
-    "SGP": (103.5, 104.2, 1.1, 1.5),
-    "JPN": (128.0, 146.5, 30.0, 46.0),
+    "KHM": (102.0, 108.0, 10.0, 15.0),
+    "LAO": (100.0, 108.0, 13.8, 22.6),
 }
 
 EXTRA_ARID_NAMES = {
@@ -109,10 +102,10 @@ COLD_REGION_NAMES = {
 # ---------------------------------------------------------------------------
 def _sx_density(lon: float) -> float:
     return (
-        0.86
-        + 0.50 * math.exp(-((lon - 12.0) / 20.0) ** 2)   # Strong Europe / Sweden focus
-        + 0.62 * math.exp(-((lon - 106.0) / 24.0) ** 2)  # Strong Thailand / SE Asia focus
-        - 0.30 * math.exp(-((lon - 64.0) / 18.0) ** 2)   # Compress sparse Central Asia
+        0.82
+        + 0.56 * math.exp(-((lon - 16.0) / 18.0) ** 2)   # Strong Norway / Sweden focus
+        + 0.68 * math.exp(-((lon - 102.0) / 16.0) ** 2)  # Strong Thailand / Laos / Cambodia focus
+        - 0.28 * math.exp(-((lon - 60.0) / 18.0) ** 2)   # Compress sparse Central Asia
     )
 
 
@@ -120,16 +113,16 @@ def _sy_density(lat: float) -> float:
     clamped = max(-82.0, min(82.0, lat))
     return (
         1.0 / math.cos(math.radians(0.84 * clamped))
-        + 0.44 * math.exp(-((clamped - 14.0) / 14.0) ** 2)  # Strong tropical Thailand / SE Asia boost
+        + 0.48 * math.exp(-((clamped - 14.0) / 12.0) ** 2)  # Strong Thailand / Laos / Cambodia vertical focus
     )
 
 
 def _y_shift_scalar(lon: float) -> float:
-    return -15.2 * math.tanh((lon - 56.0) / 25.0)
+    return -21.0 * math.tanh((lon - 58.0) / 23.0)
 
 
 def _y_shift_array(lon: np.ndarray) -> np.ndarray:
-    return (-15.2 * np.tanh((lon - 56.0) / 25.0)).astype(np.float64)
+    return (-21.0 * np.tanh((lon - 58.0) / 23.0)).astype(np.float64)
 
 
 _LON_STEP = 0.1
@@ -668,8 +661,8 @@ def render_map(
     bathymetry_path: Optional[Path] = None,
     dem_path: Optional[Path] = None,
     landcover_path: Optional[Path] = None,
-    margin_x: float = 0.035,
-    margin_y: float = 0.065,
+    margin_x: float = 0.060,
+    margin_y: float = 0.075,
 ) -> None:
     data = json.loads(countries_path.read_text(encoding="utf-8"))
     features = data.get("features") or []
