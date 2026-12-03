@@ -1,6 +1,6 @@
 --- a/net/bluetooth/l2cap_core.c
 +++ b/net/bluetooth/l2cap_core.c
-@@ -4997,6 +4997,69 @@
+@@ -4997,6 +4997,82 @@
  	}
  }
  
@@ -31,9 +31,18 @@
 +static void l2cap_echo_req(struct l2cap_conn *conn, struct l2cap_cmd_hdr *cmd,
 +			   u16 cmd_len, u8 *data)
 +{
-+	static const u8 support_rsp[16] = {
-+		0xf3, 0x01, 0x01, 0x01, 0x08, 0x00, 0x01, 0x02,
-+		0x03, 0x04, 0x05, 0x06, 0x08, 0x09, 0x6f, 0x36
++	static const u8 support_rsp[17] = {
++		0xf3, 0x01, 0x01, 0x01, 0x09, 0x00, 0x01, 0x02,
++		0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0e,
++		0x7c
++	};
++	static const u8 audiocap_req[30] = {
++		0x3f, 0x08, 0x0a,
++		0x01, 0x04, 0x00, 0x12, 0x00, 0x00, 0x00,
++		0x02, 0x01, 0x00, 0x01,
++		0x03, 0x02, 0x00, 0x90, 0x01,
++		0x04, 0x06, 0x00, 0x2c, 0x01, 0x2c, 0x01, 0x2c, 0x01,
++		0xf6, 0x10
 +	};
 +	u16 rx_crc, tx_crc;
 +	u8 *rsp;
@@ -44,14 +53,18 @@
 +		if (l2cap_hiecho_crc16(data, cmd_len - 2) == rx_crc) {
 +			if (data[1] == 0x01 && data[2] == 0x01) {
 +				u8 buf[sizeof(support_rsp)];
++				u8 ac[sizeof(audiocap_req)];
 +
-+				memcpy(buf, support_rsp, sizeof(support_rsp));
++				memcpy(buf, support_rsp, sizeof(buf));
 +				l2cap_send_cmd(conn, cmd->ident, L2CAP_ECHO_RSP,
 +					       sizeof(buf), buf);
++				memcpy(ac, audiocap_req, sizeof(ac));
++				l2cap_send_cmd(conn, l2cap_get_ident(conn),
++					       L2CAP_ECHO_REQ, sizeof(ac), ac);
 +				return;
 +			}
 +
-+			rsp = kmemdup(data, cmd_len, GFP_KERNEL);
++			rsp = kmemdup(data, cmd_len, GFP_ATOMIC);
 +			if (rsp) {
 +				rsp[0] = L2CAP_HIECHO_RSP_MAGIC;
 +				tx_crc = l2cap_hiecho_crc16(rsp, cmd_len - 2);
@@ -70,7 +83,7 @@
  static inline int l2cap_bredr_sig_cmd(struct l2cap_conn *conn,
  				      struct l2cap_cmd_hdr *cmd, u16 cmd_len,
  				      u8 *data)
-@@ -5035,7 +5098,7 @@
+@@ -5035,7 +5111,7 @@
  		break;
  
  	case L2CAP_ECHO_REQ:
@@ -79,7 +92,7 @@
  		break;
  
  	case L2CAP_ECHO_RSP:
-@@ -5845,6 +5908,29 @@
+@@ -5845,6 +5921,29 @@
  	l2cap_send_cmd(conn, ident, L2CAP_COMMAND_REJ, sizeof(rej), &rej);
  }
  
@@ -109,7 +122,7 @@
  static inline void l2cap_sig_channel(struct l2cap_conn *conn,
  				     struct sk_buff *skb)
  {
-@@ -5885,7 +5971,7 @@
+@@ -5885,7 +5984,7 @@
  	 * we use the identifier from the first command header, a
  	 * single fixed-offset byte read.
  	 */

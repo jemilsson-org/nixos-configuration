@@ -62,7 +62,7 @@ diff --git a/spa/plugins/bluez5/a2dp-codec-caps.h b/spa/plugins/bluez5/a2dp-code
 index b58e336..f35cd83 100644
 --- a/spa/plugins/bluez5/a2dp-codec-caps.h
 +++ b/spa/plugins/bluez5/a2dp-codec-caps.h
-@@ -194,6 +194,41 @@
+@@ -194,6 +194,43 @@
  #define LDAC_SAMPLING_FREQ_176400	0x02
  #define LDAC_SAMPLING_FREQ_192000	0x01
  
@@ -71,6 +71,9 @@ index b58e336..f35cd83 100644
 +#endif
 +#ifndef L2HC_CODEC_ID
 +#define L2HC_CODEC_ID			0x4C35u
++#endif
++#ifndef L2HC_V3_CODEC_ID
++#define L2HC_V3_CODEC_ID		0x4C37u
 +#endif
 +
 +#define L2HC_BITS_PER_SAMPLE_16		0x01
@@ -97,14 +100,13 @@ index b58e336..f35cd83 100644
 +#define L2HC_BITRATE_LO_256		0x80
 +#define L2HC_BITRATE_LO_MASK		0xf0
 +
-+#define L2HC_CHANNEL_MODE_MONO		0x01
-+#define L2HC_CHANNEL_MODE_STEREO	0x02
-+#define L2HC_CHANNEL_MODE_MASK		0x03
++#define L2HC_FRAME_DURATION_10MS	0x00
++#define L2HC_FRAME_DURATION_MASK	0x03
 +
  #define FASTSTREAM_VENDOR_ID            0x0000000a
  #define FASTSTREAM_CODEC_ID             0x0001
  
-@@ -318,6 +353,14 @@ typedef struct {
+@@ -318,6 +355,14 @@ typedef struct {
  	uint8_t channel_mode;
  } __attribute__ ((packed)) a2dp_ldac_t;
  
@@ -124,7 +126,7 @@ new file mode 100644
 index 0000000..8ebe895
 --- /dev/null
 +++ b/spa/plugins/bluez5/a2dp-codec-l2hc.c
-@@ -0,0 +1,989 @@
+@@ -0,0 +1,953 @@
 +/* Spa A2DP L2HC codec */
 +/* SPDX-FileCopyrightText: Copyright © 2026 PipeWire contributors */
 +/* SPDX-License-Identifier: MIT */
@@ -212,25 +214,20 @@ index 0000000..8ebe895
 +	{ L2HC_SAMPLING_FREQ_88200, 88200, 0 },
 +};
 +
-+static const struct media_codec_config l2hc_channel_modes[] = {
-+	{ L2HC_CHANNEL_MODE_STEREO, 2, 1 },
-+	{ L2HC_CHANNEL_MODE_MONO,   1, 0 },
-+};
-+
 +static size_t l2hc_calc_frame_bytes(int32_t sample_rate, int16_t frame_samples, int16_t bitrate_kbps)
 +{
 +	uint64_t total_bits = ((uint64_t)frame_samples * 1000u * (uint64_t)bitrate_kbps) / (uint64_t)sample_rate;
 +	return (size_t)(total_bits / 8u);
 +}
 +
-+static int codec_fill_caps(const struct media_codec *codec SPA_UNUSED,
++static int codec_fill_caps(const struct media_codec *codec,
 +		uint32_t flags SPA_UNUSED,
 +		const struct spa_dict *settings SPA_UNUSED,
 +		uint8_t caps[A2DP_MAX_CAPS_SIZE])
 +{
-+	static const a2dp_l2hc_t a2dp_l2hc = {
-+		.info.vendor_id = L2HC_VENDOR_ID,
-+		.info.codec_id = L2HC_CODEC_ID,
++	const a2dp_l2hc_t a2dp_l2hc = {
++		.info.vendor_id = codec->vendor.vendor_id,
++		.info.codec_id = codec->vendor.codec_id,
 +		.bits_per_sample = L2HC_BITS_PER_SAMPLE_16 |
 +			L2HC_BITS_PER_SAMPLE_24,
 +		.sample_rate = L2HC_SAMPLING_FREQ_44100 |
@@ -244,8 +241,7 @@ index 0000000..8ebe895
 +			L2HC_BITRATE_LO_128 |
 +			L2HC_BITRATE_LO_192 |
 +			L2HC_BITRATE_LO_256 |
-+			L2HC_CHANNEL_MODE_MONO |
-+			L2HC_CHANNEL_MODE_STEREO,
++			L2HC_FRAME_DURATION_10MS,
 +	};
 +
 +	memcpy(caps, &a2dp_l2hc, sizeof(a2dp_l2hc));
@@ -261,7 +257,7 @@ index 0000000..8ebe895
 +		void **config_data SPA_UNUSED)
 +{
 +	a2dp_l2hc_t conf;
-+	uint8_t br_hi, br_lo, ch_cap, ch;
++	uint8_t br_hi, br_lo;
 +	int i;
 +
 +	if (caps_size < sizeof(conf))
@@ -292,21 +288,11 @@ index 0000000..8ebe895
 +	if (br_hi == 0 && br_lo == 0)
 +		return -ENOTSUP;
 +
-+	ch_cap = conf.bitrate_lo_ch & L2HC_CHANNEL_MODE_MASK;
-+	if (ch_cap != 0) {
-+		if ((i = media_codec_select_config(l2hc_channel_modes,
-+						   SPA_N_ELEMENTS(l2hc_channel_modes),
-+						   ch_cap,
-+						   info ? (int)info->channels : A2DP_CODEC_DEFAULT_CHANNELS)) < 0)
-+			return -ENOTSUP;
-+		ch = l2hc_channel_modes[i].config;
-+	} else {
-+		/* Some L2HC sinks leave the low 2 bits as 0 for default stereo 10 ms framing. */
-+		ch = 0;
-+	}
++	if ((conf.bitrate_lo_ch & L2HC_FRAME_DURATION_MASK) != L2HC_FRAME_DURATION_10MS)
++		return -ENOTSUP;
 +
 +	conf.bitrate_hi = br_hi;
-+	conf.bitrate_lo_ch = br_lo | ch;
++	conf.bitrate_lo_ch = br_lo | L2HC_FRAME_DURATION_10MS;
 +
 +	memcpy(config, &conf, sizeof(conf));
 +	return sizeof(conf);
@@ -343,7 +329,7 @@ index 0000000..8ebe895
 +	if (!a || !b)
 +		return b - a;
 +
-+	PREFER_BOOL((conf->bitrate_lo_ch & L2HC_CHANNEL_MODE_MASK) != L2HC_CHANNEL_MODE_MONO);
++	PREFER_BOOL((conf->bitrate_lo_ch & L2HC_FRAME_DURATION_MASK) == L2HC_FRAME_DURATION_10MS);
 +	PREFER_BOOL(conf->bits_per_sample & L2HC_BITS_PER_SAMPLE_24);
 +	PREFER_BOOL(conf->sample_rate & (L2HC_SAMPLING_FREQ_48000 | L2HC_SAMPLING_FREQ_96000));
 +	PREFER_BOOL(conf->sample_rate & L2HC_SAMPLING_FREQ_96000);
@@ -374,6 +360,9 @@ index 0000000..8ebe895
 +
 +	if ((conf.bitrate_hi & L2HC_BITRATE_HI_MASK) == 0 &&
 +	    (conf.bitrate_lo_ch & L2HC_BITRATE_LO_MASK) == 0)
++		return -EINVAL;
++
++	if ((conf.bitrate_lo_ch & L2HC_FRAME_DURATION_MASK) != L2HC_FRAME_DURATION_10MS)
 +		return -EINVAL;
 +
 +	spa_zero(*info);
@@ -411,20 +400,9 @@ index 0000000..8ebe895
 +		return -EINVAL;
 +	}
 +
-+	switch (conf.bitrate_lo_ch & L2HC_CHANNEL_MODE_MASK) {
-+	case L2HC_CHANNEL_MODE_MONO:
-+		info->info.raw.channels = 1;
-+		info->info.raw.position[0] = SPA_AUDIO_CHANNEL_MONO;
-+		break;
-+	case L2HC_CHANNEL_MODE_STEREO:
-+	case 0:
-+		info->info.raw.channels = 2;
-+		info->info.raw.position[0] = SPA_AUDIO_CHANNEL_FL;
-+		info->info.raw.position[1] = SPA_AUDIO_CHANNEL_FR;
-+		break;
-+	default:
-+		return -EINVAL;
-+	}
++	info->info.raw.channels = 2;
++	info->info.raw.position[0] = SPA_AUDIO_CHANNEL_FL;
++	info->info.raw.position[1] = SPA_AUDIO_CHANNEL_FR;
 +
 +	return 0;
 +}
@@ -439,7 +417,6 @@ index 0000000..8ebe895
 +	struct spa_pod_choice *choice;
 +	uint32_t position[2];
 +	uint32_t i;
-+	uint8_t ch;
 +
 +	if (caps_size < sizeof(conf))
 +		return -EINVAL;
@@ -448,6 +425,9 @@ index 0000000..8ebe895
 +
 +	if (codec->vendor.vendor_id != conf.info.vendor_id ||
 +	    codec->vendor.codec_id != conf.info.codec_id)
++		return -EINVAL;
++
++	if ((conf.bitrate_lo_ch & L2HC_FRAME_DURATION_MASK) != L2HC_FRAME_DURATION_10MS)
 +		return -EINVAL;
 +
 +	if (idx > 0)
@@ -514,27 +494,13 @@ index 0000000..8ebe895
 +	if (i == 0)
 +		return -EINVAL;
 +
-+	ch = conf.bitrate_lo_ch & L2HC_CHANNEL_MODE_MASK;
-+	if ((ch & L2HC_CHANNEL_MODE_MONO) && (ch & L2HC_CHANNEL_MODE_STEREO)) {
-+		spa_pod_builder_add(b,
-+				SPA_FORMAT_AUDIO_channels, SPA_POD_CHOICE_RANGE_Int(2, 1, 2),
-+				0);
-+	} else if (ch & L2HC_CHANNEL_MODE_MONO) {
-+		position[0] = SPA_AUDIO_CHANNEL_MONO;
-+		spa_pod_builder_add(b,
-+				SPA_FORMAT_AUDIO_channels, SPA_POD_Int(1),
-+				SPA_FORMAT_AUDIO_position, SPA_POD_Array(sizeof(uint32_t),
-+					SPA_TYPE_Id, 1, position),
-+				0);
-+	} else {
-+		position[0] = SPA_AUDIO_CHANNEL_FL;
-+		position[1] = SPA_AUDIO_CHANNEL_FR;
-+		spa_pod_builder_add(b,
-+				SPA_FORMAT_AUDIO_channels, SPA_POD_Int(2),
-+				SPA_FORMAT_AUDIO_position, SPA_POD_Array(sizeof(uint32_t),
-+					SPA_TYPE_Id, 2, position),
-+				0);
-+	}
++	position[0] = SPA_AUDIO_CHANNEL_FL;
++	position[1] = SPA_AUDIO_CHANNEL_FR;
++	spa_pod_builder_add(b,
++			SPA_FORMAT_AUDIO_channels, SPA_POD_Int(2),
++			SPA_FORMAT_AUDIO_position, SPA_POD_Array(sizeof(uint32_t),
++				SPA_TYPE_Id, 2, position),
++			0);
 +
 +	*param = spa_pod_builder_pop(b, &f[0]);
 +	return *param == NULL ? -EIO : 1;
@@ -1084,7 +1050,7 @@ index 0000000..8ebe895
 +	.kind = MEDIA_CODEC_A2DP,
 +	.codec_id = A2DP_CODEC_VENDOR,
 +	.vendor = { .vendor_id = L2HC_VENDOR_ID,
-+		.codec_id = L2HC_CODEC_ID },
++		.codec_id = L2HC_V3_CODEC_ID },
 +	.name = "l2hc",
 +	.description = "L2HC",
 +	.send_buf_size = L2HC_ABR_SOCK_BUFFER_SIZE,
