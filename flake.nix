@@ -55,6 +55,11 @@
     libl2hc-rs = {
       url = "git+file:///home/jonas/workspace/libl2hc-rs?ref=master";
     };
+    # Local hamn agent CLI, ACP node, and Tauri desktop app (jester only, pending a remote).
+    # Keeps its own pinned nixpkgs so crate2nix / rust-overlay / Tauri / ort-sys stay aligned.
+    hamn = {
+      url = "git+file:///home/jonas/workspace/hamn?ref=master";
+    };
     # bambu-studio = {
     #   url = "github:zhaofengli/nixpkgs/bambu-studio";
     # };
@@ -74,7 +79,7 @@
     */
   };
 
-  outputs = { self, nixpkgs, nixpkgs-unstable, nixpkgs-jemilsson, fafnir, syna, claude-code, hyprland, papper, niri-agent, freebuds-app, libl2hc-rs, nixos-wsl }: # , agenix, agenix-rekey }: # bambu-studio,
+  outputs = { self, nixpkgs, nixpkgs-unstable, nixpkgs-jemilsson, fafnir, syna, claude-code, hyprland, papper, niri-agent, freebuds-app, libl2hc-rs, hamn, nixos-wsl }: # , agenix, agenix-rekey }: # bambu-studio,
     let
       system = "x86_64-linux";
       overlay-unstable = final: prev: {
@@ -298,7 +303,7 @@
         };
 
         jester = nixpkgs.lib.nixosSystem {
-          specialArgs = { inherit hyprland papper niri-agent freebuds-app libl2hc-rs; };
+          specialArgs = { inherit hyprland papper niri-agent freebuds-app libl2hc-rs hamn; };
           modules = [
             ({ config, pkgs, ... }: { nixpkgs.hostPlatform = system; nixpkgs.overlays = [ overlay-unstable overlay-jemilsson ]; })
             fafnir.nixosModules.default
@@ -377,6 +382,76 @@
       checks.x86_64-linux.jester-nl1-builder-eval = nl1Eval;
 
       checks.x86_64-linux.jester-slice-invariants = sliceEval;
+
+      # Hermetic check for hamn on jester (machines/jester/hamn.nix):
+      # verifies systemPackages wiring, desktop entry, shellcheck, and wrapper
+      # config/store/HAMN_NODE resolution without network or real credentials.
+      # Run: nix build .#checks.x86_64-linux.jester-hamn-wrapper
+      checks.x86_64-linux.jester-hamn-wrapper =
+        let
+          cfg = self.nixosConfigurations.jester.config;
+          findPkg = name: builtins.head (builtins.filter (p: (p.name or "") == name) cfg.environment.systemPackages);
+          hamnNode = findPkg "hamn-node";
+          hamnNodeAcp = findPkg "hamn-node-acp";
+          hamnTui = findPkg "hamn";
+          hamnTauri = findPkg "hamn-ui-tauri";
+          hamnDesktop = builtins.head (builtins.filter (p: nixpkgs.lib.hasPrefix "hamn" (p.name or "") && builtins.pathExists "${p}/share/applications/hamn.desktop" || (p.name or "") == "hamn.desktop") cfg.environment.systemPackages);
+        in
+        assert hamnNode == hamn.packages.${system}.hamn-node;
+        pkgs.runCommand "jester-hamn-wrapper-test"
+          { nativeBuildInputs = [ pkgs.bash pkgs.shellcheck ]; } ''
+          set -euo pipefail
+          shellcheck -s bash ${hamnNodeAcp}/bin/hamn-node-acp
+          shellcheck -s bash ${hamnTui}/bin/hamn
+          shellcheck -s bash ${hamnTauri}/bin/hamn-ui-tauri
+
+          grep -q '^Exec=hamn-ui-tauri$' ${hamnDesktop}/share/applications/hamn.desktop
+
+          tmp=$(mktemp -d)
+          cat >"$tmp/fake-node" <<'EOF'
+          #!${pkgs.bash}/bin/bash
+          printf '%s\n' "$@"
+          EOF
+          cat >"$tmp/fake-client" <<'EOF'
+          #!${pkgs.bash}/bin/bash
+          printf 'HAMN_NODE=%s\n' "$HAMN_NODE"
+          printf 'ARG=%s\n' "$@"
+          EOF
+          chmod +x "$tmp/fake-node" "$tmp/fake-client"
+
+          # 1. Default XDG config + sessions dir creation (with spaces in paths)
+          mkdir -p "$tmp/empty-cwd"
+          got=$(cd "$tmp/empty-cwd" && HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/cfg dir" XDG_DATA_HOME="$tmp/data dir" \
+            HAMN_NODE_BIN="$tmp/fake-node" ${hamnNodeAcp}/bin/hamn-node-acp --extra)
+          expected=$(printf 'acp\n--config\n%s\n--store\n%s\n--extra\n' "$tmp/cfg dir/hamn/hamn.toml" "$tmp/data dir/hamn/sessions")
+          [ "$got" = "$expected" ] || { echo "FAIL default XDG: got $got"; exit 1; }
+          [ -d "$tmp/data dir/hamn/sessions" ] || { echo "FAIL sessions dir not created"; exit 1; }
+
+          # 2. Local ./hamn.toml wins over XDG config
+          mkdir -p "$tmp/local-cwd"
+          touch "$tmp/local-cwd/hamn.toml"
+          got=$(cd "$tmp/local-cwd" && HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/cfg" XDG_DATA_HOME="$tmp/data" \
+            HAMN_NODE_BIN="$tmp/fake-node" ${hamnNodeAcp}/bin/hamn-node-acp)
+          expected=$(printf 'acp\n--config\n./hamn.toml\n--store\n%s\n' "$tmp/data/hamn/sessions")
+          [ "$got" = "$expected" ] || { echo "FAIL local hamn.toml: got $got"; exit 1; }
+
+          # 3. HAMN_CONFIG / HAMN_STORE overrides win over local ./hamn.toml
+          got=$(cd "$tmp/local-cwd" && HAMN_CONFIG="$tmp/custom.toml" HAMN_STORE="$tmp/custom-store" \
+            HAMN_NODE_BIN="$tmp/fake-node" ${hamnNodeAcp}/bin/hamn-node-acp)
+          expected=$(printf 'acp\n--config\n%s\n--store\n%s\n' "$tmp/custom.toml" "$tmp/custom-store")
+          [ "$got" = "$expected" ] || { echo "FAIL explicit overrides: got $got"; exit 1; }
+
+          # 4. hamn and hamn-ui-tauri inject HAMN_NODE by default and preserve overrides
+          for bin in "${hamnTui}/bin/hamn" "${hamnTauri}/bin/hamn-ui-tauri"; do
+            got=$(HAMN_TUI_BIN="$tmp/fake-client" HAMN_TAURI_BIN="$tmp/fake-client" "$bin" --model auto)
+            printf '%s\n' "$got" | grep -Fx "HAMN_NODE=${hamnNodeAcp}/bin/hamn-node-acp"
+            printf '%s\n' "$got" | grep -Fx "ARG=--model"
+            got=$(HAMN_NODE="custom-node acp" HAMN_TUI_BIN="$tmp/fake-client" HAMN_TAURI_BIN="$tmp/fake-client" "$bin")
+            printf '%s\n' "$got" | grep -Fx "HAMN_NODE=custom-node acp"
+          done
+
+          touch "$out"
+        '';
 
       # Hermetic check for Niri alongside Hyprland on jester (machines/jester/niri.nix):
       # verifies NixOS module invariants (portals, dual-session fafnir binding,

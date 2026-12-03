@@ -74,6 +74,7 @@ in
     ./iwlwifi-watchdog.nix
     ./niri.nix
     ./freebuds.nix
+    ./hamn.nix
     ../../config/mx-debounce.nix
 
   ];
