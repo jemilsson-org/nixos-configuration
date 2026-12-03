@@ -380,8 +380,9 @@
 
       # Hermetic check for Niri alongside Hyprland on jester (machines/jester/niri.nix):
       # verifies NixOS module invariants (portals, dual-session fafnir binding,
-      # waybar drop-in) plus shellcheck and behavioral tests for session-dpms and
-      # waybar-session-wrapper. Run: nix build .#checks.x86_64-linux.jester-niri-session
+      # waybar drop-in) plus shellcheck and behavioral tests for session-dpms,
+      # waybar-session-wrapper, niri-monitor-setup, and niri-monitor-events.
+      # Run: nix build .#checks.x86_64-linux.jester-niri-session
       checks.x86_64-linux.jester-niri-session =
         let
           lib = nixpkgs.lib;
@@ -389,6 +390,10 @@
           findPkg = name: builtins.head (builtins.filter (p: (p.name or "") == name) cfg.environment.systemPackages);
           sessionDpms = findPkg "session-dpms";
           waybarWrapper = findPkg "waybar-session-wrapper";
+          niriMonitorSetup = findPkg "niri-monitor-setup";
+          niriMonitorEvents = findPkg "niri-monitor-events";
+          hyprMonitorSetup = findPkg "hypr-monitor-setup";
+          niriPkg = cfg.programs.niri.package;
         in
         assert cfg.programs.niri.enable;
         assert cfg.programs.niri.package == niri-agent.packages.${system}.niri;
@@ -402,10 +407,12 @@
         assert builtins.elem "hyprland-session.target" cfg.systemd.user.services.fafnir-passkey.wantedBy;
         assert builtins.elem "niri.service" cfg.systemd.user.services.fafnir-passkey.wantedBy;
         pkgs.runCommand "jester-niri-session-test"
-          { nativeBuildInputs = [ pkgs.bash pkgs.shellcheck ]; } ''
+          { nativeBuildInputs = [ pkgs.bash pkgs.shellcheck pkgs.python3 ]; } ''
           set -euo pipefail
           shellcheck -s bash ${sessionDpms}/bin/session-dpms
           shellcheck -s bash ${waybarWrapper}/bin/waybar-session-wrapper
+          shellcheck -s bash ${niriMonitorSetup}/bin/niri-monitor-setup
+          shellcheck -s bash ${niriMonitorEvents}/bin/niri-monitor-events
 
           fakebin=$(mktemp -d)
           cat > "$fakebin/fake-niri" <<'EOF'
@@ -446,6 +453,214 @@ EOF
           [ "$got" = "waybar:-c $cfgdir/waybar/config-niri.jsonc --bar main" ]
           got=$(NIRI_SOCKET= XDG_CONFIG_HOME="$cfgdir" WAYBAR_BIN="$fakebin/fake-waybar" ${waybarWrapper}/bin/waybar-session-wrapper --bar main)
           [ "$got" = "waybar:--bar main" ]
+
+          # niri-monitor-setup: test all layouts + idempotency + real `niri validate`
+          cat > "$fakebin/mock-niri-outputs" <<'EOF'
+#!${pkgs.bash}/bin/bash
+if [ "$1" = "msg" ] && [ "$2" = "--json" ] && [ "$3" = "outputs" ]; then
+  cat "$MOCK_NIRI_OUTPUTS_JSON"
+  exit 0
+fi
+exit 1
+EOF
+          chmod +x "$fakebin/mock-niri-outputs"
+
+          python3 - \
+            "${niriMonitorSetup}/bin/niri-monitor-setup" \
+            "${hyprMonitorSetup}/bin/hypr-monitor-setup" \
+            "${niriPkg}/bin/niri" \
+            "$fakebin/mock-niri-outputs" <<'PYEOF'
+import json, os, subprocess, sys, tempfile
+from pathlib import Path
+
+niri_setup, hypr_setup, real_niri, mock_niri = sys.argv[1:5]
+
+def edp():
+    return {
+        "name": "eDP-1", "make": "BOE", "model": "0x0A12", "serial": None,
+        "modes": [{"width": 1920, "height": 1200, "refresh_rate": 60000, "is_preferred": True}],
+        "current_mode": 0,
+    }
+
+def run_niri_case(outputs, drm_edids=None):
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+        json_path = td_path / "outputs.json"
+        json_path.write_text(json.dumps(outputs))
+        drm_dir = td_path / "drm"
+        drm_dir.mkdir()
+        for conn, byte131 in (drm_edids or {}).items():
+            cdir = drm_dir / f"card0-{conn}"
+            cdir.mkdir()
+            edid = bytearray(256)
+            edid[131] = byte131
+            (cdir / "edid").write_bytes(bytes(edid))
+
+        env = os.environ.copy()
+        env.update({
+            "HOME": str(td_path),
+            "XDG_CONFIG_HOME": str(td_path / "cfg"),
+            "NIRI_BIN": mock_niri,
+            "MOCK_NIRI_OUTPUTS_JSON": str(json_path),
+            "DRM_SYSFS_DIR": str(drm_dir),
+        })
+        r1 = subprocess.run([niri_setup], env=env, capture_output=True, text=True, check=True)
+        kdl_path = td_path / "cfg/niri/outputs.kdl"
+        kdl = kdl_path.read_text()
+
+        # Every generated outputs.kdl must pass real `niri validate`
+        subprocess.run([real_niri, "validate", "-c", str(kdl_path)], check=True)
+
+        # Second run must be idempotent (no rewrite)
+        r2 = subprocess.run([niri_setup], env=env, capture_output=True, text=True, check=True)
+        assert "Layout unchanged" in r2.stdout, r2.stdout
+        return kdl
+
+# 1. Single laptop
+kdl = run_niri_case({"eDP-1": edp()})
+assert 'output "eDP-1"' in kdl and 'mode "1920x1200@60.000"' in kdl and "position x=0 y=0" in kdl, kdl
+
+# 2. Dual 4K (exact 59.997 Hz refresh match from modes)
+kdl = run_niri_case({
+    "eDP-1": edp(),
+    "DP-3": {
+        "name": "DP-3", "make": "Dell Inc.", "model": "DELL P2723QE", "serial": "ABC123",
+        "modes": [{"width": 3840, "height": 2160, "refresh_rate": 59997, "is_preferred": True}],
+        "current_mode": 0,
+    },
+})
+assert 'output "DP-3"' in kdl and 'mode "3840x2160@59.997"' in kdl and "position x=-3840 y=0" in kdl, kdl
+
+# 3. Dual generic (preferred mode -> omit mode line)
+kdl = run_niri_case({
+    "eDP-1": edp(),
+    "HDMI-A-1": {
+        "name": "HDMI-A-1", "make": "Acme", "model": "FHD", "serial": None,
+        "modes": [{"width": 1920, "height": 1080, "refresh_rate": 60000, "is_preferred": True}],
+        "current_mode": 0,
+    },
+})
+assert 'output "HDMI-A-1"' in kdl and "position x=-1920 y=0" in kdl and "1920x1080" not in kdl, kdl
+
+# 4. Triple office (M28U far left, PHL 276E8V center, eDP-1 origin)
+kdl = run_niri_case({
+    "eDP-1": edp(),
+    "DP-5": {
+        "name": "DP-5", "make": "Philips", "model": "PHL 276E8V", "serial": "P1",
+        "modes": [{"width": 3840, "height": 2160, "refresh_rate": 60000, "is_preferred": True}],
+        "current_mode": 0,
+    },
+    "DP-6": {
+        "name": "DP-6", "make": "GIGABYTE", "model": "M28U", "serial": "G1",
+        "modes": [
+            {"width": 3840, "height": 2160, "refresh_rate": 143999, "is_preferred": False},
+            {"width": 3840, "height": 2160, "refresh_rate": 60000, "is_preferred": True},
+        ],
+        "current_mode": 1,
+    },
+})
+assert 'output "DP-6"\n' not in kdl  # formatted with brace
+assert 'output "DP-6" {\n    mode "3840x2160@60.000"\n    scale 1\n    position x=-7680 y=0' in kdl, kdl
+assert 'output "DP-5" {\n    mode "3840x2160@60.000"\n    scale 1\n    position x=-3840 y=0' in kdl, kdl
+
+# 5a. Triple mobile EHOMEWEI with distinct serials -> matched by make/model/serial
+rtk_modes = [{"width": 2560, "height": 1600, "refresh_rate": 59972, "is_preferred": True}]
+kdl = run_niri_case({
+    "eDP-1": edp(),
+    "DP-7": {"name": "DP-7", "make": "RTK", "model": "RTK Monitor", "serial": "0x01010100", "modes": rtk_modes, "current_mode": 0},
+    "DP-8": {"name": "DP-8", "make": "RTK", "model": "RTK Monitor", "serial": "0x02010100", "modes": rtk_modes, "current_mode": 0},
+})
+assert 'output "RTK RTK Monitor 0x02010100" {\n    mode "2560x1600@59.972"\n    scale 1\n    position x=1920 y=0' in kdl, kdl
+assert 'output "RTK RTK Monitor 0x01010100" {\n    mode "2560x1600@59.972"\n    scale 1\n    position x=1920 y=1600' in kdl, kdl
+
+# 5b. Triple mobile EHOMEWEI with colliding serials -> CTA-861 audio disambiguates (audio=bottom, non-audio=top)
+kdl = run_niri_case(
+    {
+        "eDP-1": edp(),
+        "DP-7": {"name": "DP-7", "make": "RTK", "model": "RTK Monitor", "serial": "0x01010100", "modes": rtk_modes, "current_mode": 0},
+        "DP-8": {"name": "DP-8", "make": "RTK", "model": "RTK Monitor", "serial": "0x01010100", "modes": rtk_modes, "current_mode": 0},
+    },
+    drm_edids={"DP-7": 0xF2, "DP-8": 0xB2},
+)
+assert 'output "DP-8" {\n    mode "2560x1600@59.972"\n    scale 1\n    position x=1920 y=0' in kdl, kdl
+assert 'output "DP-7" {\n    mode "2560x1600@59.972"\n    scale 1\n    position x=1920 y=1600' in kdl, kdl
+
+# 6. Triple generic horizontal
+kdl = run_niri_case({
+    "eDP-1": edp(),
+    "DP-1": {"name": "DP-1", "make": "A", "model": "M1", "serial": None, "modes": [{"width": 1920, "height": 1080, "refresh_rate": 60000, "is_preferred": True}], "current_mode": 0},
+    "DP-2": {"name": "DP-2", "make": "B", "model": "M2", "serial": None, "modes": [{"width": 1920, "height": 1080, "refresh_rate": 60000, "is_preferred": True}], "current_mode": 0},
+})
+assert 'output "eDP-1" {\n    mode "1920x1200@60.000"\n    scale 1\n    position x=3840 y=0' in kdl, kdl
+
+# 7. Hyprland backend regression check
+with tempfile.TemporaryDirectory() as td:
+    td_path = Path(td)
+    (td_path / ".config/hypr").mkdir(parents=True)
+    fake_hypr = td_path / "fake-hyprctl"
+    reloaded = td_path / "reloaded"
+    fake_hypr.write_text(f"""#!/bin/sh
+if [ "$1" = "monitors" ]; then
+  echo '[{{"name":"eDP-1","description":"BOE","width":1920,"height":1200}}]'
+elif [ "$1" = "reload" ]; then
+  touch "{reloaded}"
+fi
+""")
+    fake_hypr.chmod(0o755)
+    env = os.environ.copy()
+    env.pop("NIRI_SOCKET", None)
+    env.update({"HOME": str(td_path), "HYPRCTL_BIN": str(fake_hypr)})
+    subprocess.run([hypr_setup], env=env, check=True)
+    assert reloaded.exists()
+    assert "monitor=eDP-1,1920x1200@60,0x0,1" in (td_path / ".config/hypr/monitors.conf").read_text()
+    assert 'hl.monitor({ output = "eDP-1"' in (td_path / ".config/hypr/monitors.lua").read_text()
+PYEOF
+
+          # niri-monitor-events: verify DRM burst debounce + clean exit on session end
+          evdir=$(mktemp -d)
+          evlog="$evdir/events.log"
+          cat > "$fakebin/mock-setup" <<EOF
+#!${pkgs.bash}/bin/bash
+echo "setup" >> "$evlog"
+EOF
+          cat > "$fakebin/mock-tuner" <<EOF
+#!${pkgs.bash}/bin/bash
+echo "tuner" >> "$evlog"
+EOF
+          cat > "$fakebin/mock-udevadm" <<'EOF'
+#!${pkgs.bash}/bin/bash
+echo "UDEV  [1.0] change   /devices/pci0/drm/card0 (drm)"
+echo "UDEV  [1.1] change   /devices/pci0/drm/card0 (drm)"
+sleep 0.4
+rm -f "$NIRI_SOCKET"
+EOF
+          cat > "$fakebin/mock-niri-ev" <<'EOF'
+#!${pkgs.bash}/bin/bash
+sleep 2
+EOF
+          chmod +x "$fakebin"/mock-*
+          python3 - "$evdir/niri.sock" "${niriMonitorEvents}/bin/niri-monitor-events" "$fakebin" "$evlog" <<'PYEOF'
+import os, socket, subprocess, sys
+sock_path, events_bin, fakebin, evlog = sys.argv[1:5]
+srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+srv.bind(sock_path)
+srv.listen(1)
+try:
+    env = os.environ.copy()
+    env.update({
+        "NIRI_SOCKET": sock_path,
+        "NIRI_BIN": f"{fakebin}/mock-niri-ev",
+        "UDEVADM_BIN": f"{fakebin}/mock-udevadm",
+        "NIRI_MONITOR_SETUP_BIN": f"{fakebin}/mock-setup",
+        "FONT_DPI_TUNER_BIN": f"{fakebin}/mock-tuner",
+        "DEBOUNCE_SECS": "0.2",
+    })
+    subprocess.run([events_bin], env=env, timeout=10, check=False)
+finally:
+    srv.close()
+lines = open(evlog).read().splitlines()
+assert lines == ["setup", "tuner"], f"expected single debounced run, got {lines}"
+PYEOF
 
           touch "$out"
         '';
