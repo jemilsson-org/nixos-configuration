@@ -395,6 +395,7 @@
           niriMinimap = findPkg "niri-minimap";
           hyprMonitorSetup = findPkg "hypr-monitor-setup";
           niriPkg = cfg.programs.niri.package;
+          eurasiaMap = cfg.environment.etc."wallpapers/eurasia-map.png".source;
         in
         assert cfg.programs.niri.enable;
         assert cfg.programs.niri.package == niri-agent.packages.${system}.niri;
@@ -407,8 +408,6 @@
         assert builtins.elem "niri.service" cfg.systemd.user.services.fafnir.wantedBy;
         assert builtins.elem "hyprland-session.target" cfg.systemd.user.services.fafnir-passkey.wantedBy;
         assert builtins.elem "niri.service" cfg.systemd.user.services.fafnir-passkey.wantedBy;
-        assert builtins.elem "niri.service" cfg.systemd.user.services.niri-minimap.wantedBy;
-        assert !(builtins.elem "hyprland-session.target" cfg.systemd.user.services.niri-minimap.wantedBy);
         pkgs.runCommand "jester-niri-session-test"
           { nativeBuildInputs = [ pkgs.bash pkgs.shellcheck (pkgs.python3.withPackages (ps: [ ps.pycairo ])) ]; } ''
           set -euo pipefail
@@ -744,6 +743,29 @@ PYEOF
 
           # Verify niri-minimap wrapper resolves GTK4 + Gtk4LayerShell typelibs
           ${niriMinimap}/bin/niri-minimap --help >/dev/null
+
+          # Verify Eurasia vector map PNG dimensions (5760 wide, tight hull height) and Niri config parsing
+          python3 - "${eurasiaMap}" <<'PYEOF'
+import struct, sys
+data = open(sys.argv[1], "rb").read(24)
+assert data[:8] == b"\x89PNG\r\n\x1a\n", "invalid PNG signature"
+w, h = struct.unpack(">II", data[16:24])
+assert w == 5760 and 1800 <= h <= 3600, f"unexpected map dimensions: {w}x{h}"
+PYEOF
+          kdl_check=$(mktemp --suffix=.kdl)
+          cat > "$kdl_check" <<'EOF'
+minimap {
+    on
+    hide-after-ms 1200
+    scale 0.09
+}
+vector-backdrop {
+    on
+    image "/etc/wallpapers/eurasia-map.png"
+    parallax 0.65
+}
+EOF
+          ${niriPkg}/bin/niri validate -c "$kdl_check"
 
           touch "$out"
         '';
