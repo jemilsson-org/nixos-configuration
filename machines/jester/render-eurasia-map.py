@@ -3,16 +3,17 @@
 Projection ("Bimodal S-Curve Cylindrical Focus"):
   - Strictly cylindrical in latitude (X depends only on longitude,
     Y = -Y_base(lat) + S(lon) -> dX/dlat == 0), so North is EXACTLY straight up
-    everywhere (Norway, Sweden, Finland, Thailand, Cambodia, Laos).
-  - Strong bimodal focus gives generous scale to Norway/Sweden/Finland and
-    Thailand/Laos/Cambodia while gently compressing the sparse Central Asian
-    interior.
+    everywhere.
+  - Smooth longitude scaling matches Thailand and Sweden true relative area
+    (~1.16x) with ~1:1 conformal shapes in Scandinavia and mainland SE Asia,
+    and a gentle east taper for natural Japan proportions.
   - Smooth flat-plateau S-shift aligns Nordics horizontally with mainland
     Southeast Asia, dropping the empty Africa (bottom-left) and Arctic Siberia
     (top-right) corners while keeping ~0 shear in the Nordics and SE Asia.
-  - Framed with clean margins around the 6 core countries (Norway, Sweden,
-    Finland, Thailand, Cambodia, Laos; distant minor island groups excluded),
-    with Iceland strictly outside the frame.
+  - Framed with clean margins around the 10 core countries (Portugal, Ireland,
+    Norway, Sweden, Finland, Thailand, Cambodia, Laos, Singapore, Japan;
+    distant minor island groups excluded), with Iceland strictly outside the
+    frame.
 
 Visual layers (bottom to top):
   1. Two-tone illustrated ocean (turquoise continental shelf + deep marine sea).
@@ -50,23 +51,31 @@ Image.MAX_IMAGE_PIXELS = None
 
 # Countries whose core territories constrain the bounding hull
 HULL_ISO3 = {
+    "PRT",  # Portugal
+    "IRL",  # Ireland
     "NOR",  # Norway
     "SWE",  # Sweden
     "FIN",  # Finland
     "THA",  # Thailand
     "KHM",  # Cambodia
     "LAO",  # Laos
+    "SGP",  # Singapore
+    "JPN",  # Japan
 }
 
 # Core geographic bounds per hull country to exclude distant minor island groups
-# (Svalbard, Jan Mayen, etc.).
+# (Azores, Madeira, Svalbard, Jan Mayen, distant Pacific islets, etc.).
 CORE_BOUNDS = {
+    "PRT": (-10.0, -6.0, 36.5, 42.5),
+    "IRL": (-11.0, -5.0, 51.0, 55.6),
     "NOR": (4.0, 32.0, 57.5, 71.5),
     "SWE": (10.5, 24.5, 55.0, 69.5),
     "FIN": (19.0, 32.0, 59.5, 70.5),
     "THA": (97.0, 106.0, 5.5, 20.6),
     "KHM": (102.0, 108.0, 10.0, 15.0),
     "LAO": (100.0, 108.0, 13.8, 22.6),
+    "SGP": (103.5, 104.2, 1.1, 1.5),
+    "JPN": (128.0, 146.5, 30.0, 46.0),
 }
 
 EXTRA_ARID_NAMES = {
@@ -102,10 +111,12 @@ COLD_REGION_NAMES = {
 # ---------------------------------------------------------------------------
 def _sx_density(lon: float) -> float:
     # Smoothly scales per-degree width from ~0.70 around 16E (62N, 52 km/deg)
-    # to ~1.54 around 102E (14N, 108 km/deg), giving true relative area (THA/SWE
-    # ~1.16x) AND ~1:1 conformal shapes in both Scandinavia and mainland SE Asia.
+    # to ~1.52 around 102E (14N, 108 km/deg), giving true relative area (THA/SWE
+    # ~1.16x) AND ~1:1 conformal shapes in Scandinavia and mainland SE Asia,
+    # with a gentle east taper toward Japan (36N, 90 km/deg).
     t = 0.5 * (1.0 + math.tanh((lon - 64.0) / 28.0))
-    return 0.70 + 0.84 * t
+    t_east = 0.5 * (1.0 + math.tanh((lon - 125.0) / 18.0))
+    return 0.70 + 0.84 * t - 0.30 * t_east
 
 
 def _sy_density(lat: float) -> float:
@@ -666,7 +677,7 @@ def render_map(
     data = json.loads(countries_path.read_text(encoding="utf-8"))
     features = data.get("features") or []
 
-    # 1. Exact Bimodal S-Curve Cylindrical bounding hull of the 9 core countries
+    # 1. Exact Bimodal S-Curve Cylindrical bounding hull of the 10 core countries
     found = set()
     min_x = float("inf")
     max_x = float("-inf")
