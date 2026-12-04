@@ -127,9 +127,12 @@ let
   '';
 
   # Public-domain NASA SRTM+RAMP2 21600x10800 global elevation heightmap for seasonal snowline
+  wikimediaCurlOpts = [ "-A" "NiriEarthGlobe/1.0 (https://nixos.org)" ];
+
   nasa-srtm-world = pkgs.fetchurl {
     url = "https://upload.wikimedia.org/wikipedia/commons/1/15/Srtm_ramp2.world.21600x10800.jpg";
     hash = "sha256-OEv65PAe2UO+5aBLJ7lxWu704Hh/dOkddHs4uJVPvR0=";
+    curlOptsList = wikimediaCurlOpts;
   };
 
   # Public-domain 24000x12000 snow-free NASA Blue Marble Next Generation (July 2004, Wikimedia Commons)
@@ -138,7 +141,7 @@ let
   earth-daymap-24k = pkgs.fetchurl {
     url = "https://upload.wikimedia.org/wikipedia/commons/8/8f/Whole_world_-_land_and_oceans_12000.jpg";
     hash = "sha256-44lX7TmZNIZw14VVaaHmd1obLKeJ108VsEkSiJ0RYhk=";
-    curlOptsList = [ "-A" "NiriEarthGlobe/1.0 (https://nixos.org)" ];
+    curlOptsList = wikimediaCurlOpts;
   };
 
   # Photorealistic 8K NASA Black Marble / SRTM Normal / Specular textures
@@ -146,16 +149,19 @@ let
   earth-nightmap-8k = pkgs.fetchurl {
     url = "https://upload.wikimedia.org/wikipedia/commons/b/b3/Solarsystemscope_texture_8k_earth_nightmap.jpg";
     sha256 = "1xym58yaxb6wr79lbvpc12zjb9lvgac4zjp74p2c28jsb0xfi54q";
+    curlOptsList = wikimediaCurlOpts;
   };
 
   earth-specular-8k = pkgs.fetchurl {
     url = "https://upload.wikimedia.org/wikipedia/commons/d/d8/Solarsystemscope_texture_8k_earth_specular_map.tif";
     sha256 = "1yy3ipz1x5cic1rzg5ava4b0x0amxp3zi9m10as51p8lgzpnfkhr";
+    curlOptsList = wikimediaCurlOpts;
   };
 
   earth-normal-8k = pkgs.fetchurl {
     url = "https://upload.wikimedia.org/wikipedia/commons/f/fb/Solarsystemscope_texture_8k_earth_normal_map.tif";
     sha256 = "0nk38shcpx45g3ki95zxvi5xkgm94v01587m6ps57ij0wfyxpmkr";
+    curlOptsList = wikimediaCurlOpts;
   };
 
   # Pack 16K/8K photographic Earth atlases for Niri's live 3D ISS globe shader:
