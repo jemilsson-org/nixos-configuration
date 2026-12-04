@@ -944,6 +944,9 @@ minimap {
     hide-after-ms 1200
     scale 0.09
 }
+overview {
+    hold-to-navigate true
+}
 vector-backdrop {
     on
     image "/etc/wallpapers/earth-day.png"
