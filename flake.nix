@@ -393,19 +393,20 @@
           findPkg = name: builtins.head (builtins.filter (p: (p.name or "") == name) cfg.environment.systemPackages);
           hamnNode = findPkg "hamn-node";
           hamnNodeAcp = findPkg "hamn-node-acp";
-          hamnTui = findPkg "hamn";
-          hamnTauri = findPkg "hamn-ui-tauri";
-          hamnDesktop = builtins.head (builtins.filter (p: nixpkgs.lib.hasPrefix "hamn" (p.name or "") && builtins.pathExists "${p}/share/applications/hamn.desktop" || (p.name or "") == "hamn.desktop") cfg.environment.systemPackages);
+          hamnCli = findPkg "hamn-cli";
+          hamnDesktopBin = findPkg "hamn-desktop";
+          hamnDesktop = builtins.head (builtins.filter (p: (p.name or "") == "hamn.desktop") cfg.environment.systemPackages);
         in
         assert hamnNode == hamn.packages.${system}.hamn-node;
         pkgs.runCommand "jester-hamn-wrapper-test"
           { nativeBuildInputs = [ pkgs.bash pkgs.shellcheck ]; } ''
           set -euo pipefail
           shellcheck -s bash ${hamnNodeAcp}/bin/hamn-node-acp
-          shellcheck -s bash ${hamnTui}/bin/hamn
-          shellcheck -s bash ${hamnTauri}/bin/hamn-ui-tauri
+          shellcheck -s bash ${hamnCli}/bin/hamn-cli
+          shellcheck -s bash ${hamnDesktopBin}/bin/hamn-desktop
 
-          grep -q '^Exec=hamn-ui-tauri$' ${hamnDesktop}/share/applications/hamn.desktop
+          [ -L ${hamnCli}/bin/hamn ]
+          grep -q '^Exec=hamn-desktop$' ${hamnDesktop}/share/applications/hamn.desktop
 
           tmp=$(mktemp -d)
           cat >"$tmp/fake-node" <<'EOF'
@@ -441,8 +442,8 @@
           expected=$(printf 'acp\n--config\n%s\n--store\n%s\n' "$tmp/custom.toml" "$tmp/custom-store")
           [ "$got" = "$expected" ] || { echo "FAIL explicit overrides: got $got"; exit 1; }
 
-          # 4. hamn and hamn-ui-tauri inject HAMN_NODE by default and preserve overrides
-          for bin in "${hamnTui}/bin/hamn" "${hamnTauri}/bin/hamn-ui-tauri"; do
+          # 4. hamn-cli (and hamn alias) and hamn-desktop inject HAMN_NODE by default and preserve overrides
+          for bin in "${hamnCli}/bin/hamn-cli" "${hamnCli}/bin/hamn" "${hamnDesktopBin}/bin/hamn-desktop"; do
             got=$(HAMN_TUI_BIN="$tmp/fake-client" HAMN_TAURI_BIN="$tmp/fake-client" "$bin" --model auto)
             printf '%s\n' "$got" | grep -Fx "HAMN_NODE=${hamnNodeAcp}/bin/hamn-node-acp"
             printf '%s\n' "$got" | grep -Fx "ARG=--model"
