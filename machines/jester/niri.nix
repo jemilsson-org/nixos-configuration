@@ -126,85 +126,11 @@ let
     exec ${niri-minimap-py} "$@"
   '';
 
-  ne-50m-countries = pkgs.fetchurl {
-    url = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_admin_0_countries.geojson";
-    sha256 = "3e458fc036ad0a66411f2c1e6cac49c5d7bfb81cb1123bc513b22511a2b7fdeb";
-  };
-
-  ne-10m-railroads = pkgs.fetchurl {
-    url = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_railroads.geojson";
-    sha256 = "a0962d7866060ae3e24df255f6d662389ac9ba7e0df40cf329c2281190b861e6";
-  };
-
-  # Modern OSM-derived intercity & high-speed rail corridors (Laos-China, China HSR, Etihad Rail, etc.)
-  trainrouter-routes = pkgs.fetchurl {
-    url = "https://raw.githubusercontent.com/Flightmussy/trainrouter-atlas/962e8776816f813e843d3a965c859644548813c7/data/routes.geojson";
-    hash = "sha256-hVHOTtlvH2ImRJnCWXk/iWNEfpXwr/o6Ykf0JBdmZbs=";
-  };
-
-  ne-10m-roads = pkgs.fetchurl {
-    url = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_roads.geojson";
-    sha256 = "66a0c7b438e92fd124822cc5921cfa11042f48c294ade5e0f03f2c6640fd0248";
-  };
-
-  ne-50m-rivers = pkgs.fetchurl {
-    url = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_rivers_lake_centerlines.geojson";
-    sha256 = "f286e0ce978fde999ca2d7a78c764be08542e19b63cded52b05c12d5173ccc51";
-  };
-
-  ne-50m-lakes = pkgs.fetchurl {
-    url = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_lakes.geojson";
-    sha256 = "d350b75978b26fe839b797c2c529b2fb8f47fb3983c03f4964e36d5df9378a52";
-  };
-
-  ne-50m-geog-polys = pkgs.fetchurl {
-    url = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_geography_regions_polys.geojson";
-    hash = "sha256-MzlmQ9jw7tQI6Av1ykPc23mT95D9xOra4xFmD4uR/nY=";
-  };
-
-  ne-50m-glaciers = pkgs.fetchurl {
-    url = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_glaciated_areas.geojson";
-    hash = "sha256-x6CXtLjg02DcgskKsgw0t4qlk5peyKsVfBiUWTjpwKc=";
-  };
-
-  ne-10m-bathymetry-200 = pkgs.fetchurl {
-    url = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_bathymetry_K_200.geojson";
-    hash = "sha256-XGwYLahggVPqLc4i37MsmH5TkOC9ShIiZhQ7oYGntjY=";
-  };
-
-  # Public-domain NASA SRTM+RAMP2 21600x10800 global elevation heightmap for 2.5D mountain relief
+  # Public-domain NASA SRTM+RAMP2 21600x10800 global elevation heightmap for seasonal snowline
   nasa-srtm-world = pkgs.fetchurl {
     url = "https://upload.wikimedia.org/wikipedia/commons/1/15/Srtm_ramp2.world.21600x10800.jpg";
     hash = "sha256-OEv65PAe2UO+5aBLJ7lxWu704Hh/dOkddHs4uJVPvR0=";
   };
-
-  # Real global satellite-derived cartographic land cover (Natural Earth II, 10800x5400)
-  ne2-50m-sr = pkgs.fetchurl {
-    url = "https://naciscdn.org/naturalearth/50m/raster/NE2_50M_SR.zip";
-    hash = "sha256-Dpg4yzrLEM5GdLdKj3m9Wq4C5LcVGF1U8Bivr02UUfQ=";
-  };
-
-  render-eurasia-map = pkgs.writers.writePython3 "render-eurasia-map"
-    {
-      libraries = with pkgs.python3Packages; [ pycairo numpy pillow ];
-      flakeIgnore = [ "E501" "W503" "W504" ];
-    }
-    (builtins.readFile ./render-eurasia-map.py);
-
-  eurasia-map = pkgs.runCommand "eurasia-map.png" { } ''
-    ${render-eurasia-map} ${ne-50m-countries} "$out" \
-      --railroads ${ne-10m-railroads} \
-      --extra-railroads ${trainrouter-routes} \
-      --roads ${ne-10m-roads} \
-      --rivers ${ne-50m-rivers} \
-      --lakes ${ne-50m-lakes} \
-      --geog-polys ${ne-50m-geog-polys} \
-      --glaciers ${ne-50m-glaciers} \
-      --bathymetry ${ne-10m-bathymetry-200} \
-      --dem ${nasa-srtm-world} \
-      --landcover ${ne2-50m-sr} \
-      --width 5760 --height 0
-  '';
 
   # Photorealistic 8K NASA Blue Marble / Black Marble / SRTM Normal / Specular textures
   # (CC-BY 4.0 SolarSystemScope composites from NASA Visible Earth / VIIRS, hosted on Wikimedia Commons)
@@ -315,8 +241,7 @@ in
     niri-earth-live-update
   ];
 
-  # High-res illustrated Eurasia map (static) + photorealistic live 3D Earth textures
-  environment.etc."wallpapers/eurasia-map.png".source = eurasia-map;
+  # Photorealistic base planet textures for Niri's live 3D Earth globe shader
   environment.etc."wallpapers/earth-day.png".source = earth-globe.out;
   environment.etc."wallpapers/earth-night.png".source = earth-globe.night;
   environment.etc."wallpapers/earth-normal.png".source = earth-globe.normal;

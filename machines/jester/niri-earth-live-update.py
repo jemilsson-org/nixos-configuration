@@ -40,6 +40,7 @@ from PIL import Image
 DEFAULT_WEATHER_API = "https://api.open-meteo.com/v1/forecast"
 DEFAULT_KP_URL = "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json"
 DEFAULT_KP_FORECAST_URL = "https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json"
+DEFAULT_ISS_TLE_URL = "https://api.wheretheiss.at/v1/satellites/25544/tles"
 USER_AGENT = "niri-earth-live-update/2.0 (NixOS)"
 
 # Coarse global numerical grid: 12 latitudes (-75..+75) x 24 longitudes (-172.5..+172.5) = 288 pts
@@ -505,6 +506,62 @@ def update_kp(cache_dir: Path, kp_url: str, now_unix: float, offline: bool, time
     atomic_write_bytes(kp_path, f"{kp_val:.2f}\n".encode("utf-8"))
 
 
+def parse_iss_tle_payload(payload: bytes) -> str:
+    text = payload.decode("utf-8").strip()
+    if text.startswith("{"):
+        data = json.loads(text)
+        l1 = str(data.get("line1", "")).strip()
+        l2 = str(data.get("line2", "")).strip()
+        hdr = str(data.get("header", "ISS (ZARYA)")).strip() or "ISS (ZARYA)"
+        if l1.startswith("1 ") and l2.startswith("2 "):
+            return f"{hdr}\n{l1}\n{l2}\n"
+        raise ValueError("JSON payload missing valid TLE line1/line2")
+    l1 = ""
+    l2 = ""
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("1 ") and len(s) >= 68:
+            l1 = s
+        elif s.startswith("2 ") and len(s) >= 63:
+            l2 = s
+    if l1 and l2:
+        return f"ISS (ZARYA)\n{l1}\n{l2}\n"
+    raise ValueError("no valid NORAD TLE lines found")
+
+
+def update_iss_tle(
+    cache_dir: Path,
+    iss_tle_url: str,
+    now_unix: float,
+    refresh_hours: float,
+    force_fetch: bool,
+    offline: bool,
+    timeout: float,
+) -> None:
+    tle_path = cache_dir / "iss.tle"
+    meta_path = cache_dir / "iss-tle-meta.json"
+    stale = True
+    if tle_path.is_file() and meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            age_h = (now_unix - float(meta.get("fetched_at", 0.0))) / 3600.0
+            stale = age_h >= refresh_hours
+        except (OSError, ValueError):
+            stale = True
+
+    if not offline and (force_fetch or stale):
+        try:
+            raw = fetch_url(iss_tle_url, timeout=timeout)
+            tle_txt = parse_iss_tle_payload(raw)
+            atomic_write_bytes(tle_path, tle_txt.encode("utf-8"))
+            atomic_write_bytes(
+                meta_path,
+                json.dumps({"fetched_at": now_unix}).encode("utf-8"),
+            )
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            print(f"niri-earth-live-update: ISS TLE fetch skipped, keeping cached TLE ({exc})", file=sys.stderr)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -515,6 +572,7 @@ def main() -> int:
     )
     parser.add_argument("--weather-api", default=DEFAULT_WEATHER_API)
     parser.add_argument("--kp-url", default=DEFAULT_KP_URL)
+    parser.add_argument("--iss-tle-url", default=DEFAULT_ISS_TLE_URL)
     parser.add_argument("--refresh-hours", type=float, default=6.0)
     parser.add_argument("--force-fetch", action="store_true")
     parser.add_argument("--offline", action="store_true", help="Skip network fetches and walk forward locally")
@@ -533,6 +591,15 @@ def main() -> int:
         args.timeout,
     )
     update_kp(args.cache_dir, args.kp_url, now_unix, args.offline, min(args.timeout, 15.0))
+    update_iss_tle(
+        args.cache_dir,
+        args.iss_tle_url,
+        now_unix,
+        args.refresh_hours,
+        args.force_fetch,
+        args.offline,
+        min(args.timeout, 15.0),
+    )
     return 0
 
 

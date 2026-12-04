@@ -472,7 +472,6 @@
           niriEarthLiveUpdate = findPkg "niri-earth-live-update";
           hyprMonitorSetup = findPkg "hypr-monitor-setup";
           niriPkg = cfg.programs.niri.package;
-          eurasiaMap = cfg.environment.etc."wallpapers/eurasia-map.png".source;
           earthDay = cfg.environment.etc."wallpapers/earth-day.png".source;
           earthNight = cfg.environment.etc."wallpapers/earth-night.png".source;
           earthNormal = cfg.environment.etc."wallpapers/earth-normal.png".source;
@@ -824,9 +823,9 @@ PYEOF
           # Verify niri-minimap wrapper resolves GTK4 + Gtk4LayerShell typelibs
           ${niriMinimap}/bin/niri-minimap --help >/dev/null
 
-          # Verify Eurasia static map + photorealistic live 3D globe textures, pure-data weather engine, and Niri KDL parsing
+          # Verify photorealistic live 3D globe base textures, pure-data weather/Kp/ISS-TLE engine, and Niri KDL parsing
           python3 - \
-            "${eurasiaMap}" "${earthDay}" "${earthNight}" "${earthNormal}" \
+            "${earthDay}" "${earthNight}" "${earthNormal}" \
             "${niriEarthLiveUpdate}/bin/niri-earth-live-update" <<'PYEOF'
 import http.server, json, struct, subprocess, sys, tempfile, threading, urllib.parse
 from pathlib import Path
@@ -836,16 +835,19 @@ def png_dims(path):
     assert data[:8] == b"\x89PNG\r\n\x1a\n", f"invalid PNG signature: {path}"
     return struct.unpack(">II", data[16:24])
 
-w, h = png_dims(sys.argv[1])
-assert w == 5760 and 1800 <= h <= 4200, f"unexpected eurasia map dimensions: {w}x{h}"
-assert png_dims(sys.argv[2]) == (8192, 4096), f"unexpected earth-day dims: {png_dims(sys.argv[2])}"
-assert png_dims(sys.argv[3]) == (4096, 2048), f"unexpected earth-night dims: {png_dims(sys.argv[3])}"
-assert png_dims(sys.argv[4]) == (4096, 2048), f"unexpected earth-normal dims: {png_dims(sys.argv[4])}"
+assert png_dims(sys.argv[1]) == (8192, 4096), f"unexpected earth-day dims: {png_dims(sys.argv[1])}"
+assert png_dims(sys.argv[2]) == (4096, 2048), f"unexpected earth-night dims: {png_dims(sys.argv[2])}"
+assert png_dims(sys.argv[3]) == (4096, 2048), f"unexpected earth-normal dims: {png_dims(sys.argv[3])}"
 
-updater = sys.argv[5]
+updater = sys.argv[4]
 t0 = 1796342400.0  # 2026-12-04T00:00:00Z
 times = [int(t0 + i * 3600) for i in range(72)]
 sample_kp = json.dumps([{"time_tag": "2026-12-04T06:00:00", "Kp": 4.67}]).encode("utf-8")
+sample_tle = json.dumps({
+    "header": "ISS (ZARYA)",
+    "line1": "1 25544U 98067A   26337.90866171  .00006438  00000+0  12190-3 0  9995",
+    "line2": "2 25544  51.6310 180.1497 0007372  92.8449 267.3383 15.49704486598061",
+}).encode("utf-8")
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
@@ -874,6 +876,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.end_headers()
             self.wfile.write(sample_kp)
+        elif parsed.path == "/iss-tle":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(sample_tle)
         else:
             self.send_response(404)
             self.end_headers()
@@ -887,21 +893,24 @@ t.start()
 try:
     with tempfile.TemporaryDirectory() as td:
         cache = Path(td)
-        # 1. Online pure-data fetch (72h forecast corpus + live snow_depth + NOAA Kp)
+        # 1. Online pure-data fetch (72h forecast corpus + live snow_depth + NOAA Kp + live ISS TLE)
         subprocess.run([
             updater,
             "--cache-dir", str(cache),
             "--weather-api", f"http://127.0.0.1:{port}/forecast",
             "--kp-url", f"http://127.0.0.1:{port}/kp.json",
+            "--iss-tle-url", f"http://127.0.0.1:{port}/iss-tle",
             "--now", str(t0 + 1800),
             "--timeout", "5",
         ], check=True)
         assert png_dims(str(cache / "earth-weather.png")) == (180, 180)
         assert (cache / "weather-corpus.npz").is_file()
         assert (cache / "aurora-kp").read_text().strip() == "4.67"
+        tle_text = (cache / "iss.tle").read_text()
+        assert "1 25544U" in tle_text and "2 25544 " in tle_text
         online_bytes = (cache / "earth-weather.png").read_bytes()
 
-        # 2. Offline semi-Lagrangian walk-forward 5 days later (beyond 72h forecast)
+        # 2. Offline semi-Lagrangian walk-forward 5 days later (beyond 72h forecast; keeps cached TLE)
         subprocess.run([
             updater,
             "--cache-dir", str(cache),
@@ -910,6 +919,7 @@ try:
         ], check=True)
         assert png_dims(str(cache / "earth-weather.png")) == (180, 180)
         assert (cache / "earth-weather.png").read_bytes() != online_bytes
+        assert (cache / "iss.tle").read_text() == tle_text
         kp_relaxed = float((cache / "aurora-kp").read_text().strip())
         assert 2.0 <= kp_relaxed < 4.67, f"expected offline Kp relaxation, got {kp_relaxed}"
 
@@ -941,6 +951,7 @@ vector-backdrop {
     cloud-image "~/.cache/niri/earth-weather.png"
     normal-image "/etc/wallpapers/earth-normal.png"
     aurora-kp-file "~/.cache/niri/aurora-kp"
+    iss-tle-file "~/.cache/niri/iss.tle"
     projection "globe"
     center-lon 58.0
     center-lat 42.0
