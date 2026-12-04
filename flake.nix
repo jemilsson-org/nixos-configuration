@@ -471,6 +471,8 @@
           hyprMonitorSetup = findPkg "hypr-monitor-setup";
           niriPkg = cfg.programs.niri.package;
           eurasiaMap = cfg.environment.etc."wallpapers/eurasia-map.png".source;
+          earthDay = cfg.environment.etc."wallpapers/earth-day.png".source;
+          earthNight = cfg.environment.etc."wallpapers/earth-night.png".source;
         in
         assert cfg.programs.niri.enable;
         assert cfg.programs.niri.package == niri-agent.packages.${system}.niri;
@@ -819,13 +821,21 @@ PYEOF
           # Verify niri-minimap wrapper resolves GTK4 + Gtk4LayerShell typelibs
           ${niriMinimap}/bin/niri-minimap --help >/dev/null
 
-          # Verify Eurasia vector map PNG dimensions (5760 wide, tight hull height) and Niri config parsing
-          python3 - "${eurasiaMap}" <<'PYEOF'
+          # Verify Eurasia static map + full-world live globe textures and Niri config parsing
+          python3 - "${eurasiaMap}" "${earthDay}" "${earthNight}" <<'PYEOF'
 import struct, sys
-data = open(sys.argv[1], "rb").read(24)
-assert data[:8] == b"\x89PNG\r\n\x1a\n", "invalid PNG signature"
-w, h = struct.unpack(">II", data[16:24])
-assert w == 5760 and 1800 <= h <= 4200, f"unexpected map dimensions: {w}x{h}"
+
+def png_dims(path):
+    data = open(path, "rb").read(24)
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", f"invalid PNG signature: {path}"
+    return struct.unpack(">II", data[16:24])
+
+w, h = png_dims(sys.argv[1])
+assert w == 5760 and 1800 <= h <= 4200, f"unexpected eurasia map dimensions: {w}x{h}"
+dw, dh = png_dims(sys.argv[2])
+assert (dw, dh) == (8192, 4096), f"unexpected earth-day dimensions: {dw}x{dh}"
+nw, nh = png_dims(sys.argv[3])
+assert (nw, nh) == (4096, 2048), f"unexpected earth-night dimensions: {nw}x{nh}"
 PYEOF
           kdl_check=$(mktemp --suffix=.kdl)
           cat > "$kdl_check" <<'EOF'
@@ -836,8 +846,14 @@ minimap {
 }
 vector-backdrop {
     on
-    image "/etc/wallpapers/eurasia-map.png"
-    parallax 0.65
+    image "/etc/wallpapers/earth-day.png"
+    night-image "/etc/wallpapers/earth-night.png"
+    projection "globe"
+    center-lon 58.0
+    center-lat 42.0
+    scale 1.0
+    parallax 0.35
+    live-sun true
 }
 EOF
           ${niriPkg}/bin/niri validate -c "$kdl_check"

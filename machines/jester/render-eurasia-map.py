@@ -188,9 +188,11 @@ class Viewport:
         by1: float,
         width: int,
         height: int,
+        equirectangular: bool = False,
     ) -> None:
         self.width = width
         self.height = height
+        self.equirectangular = equirectangular
         scale = min(width / (bx1 - bx0), height / (by1 - by0))
         vis_w = width / scale
         vis_h = height / scale
@@ -202,17 +204,44 @@ class Viewport:
         self.x1 = self.x0 + vis_w
         self.y1 = self.y0 + vis_h
 
+    def raw(self, lon_deg: float, lat_deg: float) -> Tuple[float, float]:
+        if self.equirectangular:
+            return (
+                max(-180.0, min(180.0, lon_deg)),
+                -max(-90.0, min(90.0, lat_deg)),
+            )
+        return project_raw(lon_deg, lat_deg)
+
     def project_raw(self, rx: float, ry: float) -> Tuple[float, float]:
         return (rx - self.x0) * self.scale, (ry - self.y0) * self.scale
 
     def project(self, lon_deg: float, lat_deg: float) -> Tuple[float, float]:
-        rx, ry = project_raw(lon_deg, lat_deg)
+        rx, ry = self.raw(lon_deg, lat_deg)
         return self.project_raw(rx, ry)
 
     def raw_in_view(self, rx: float, ry: float, pad: float = 0.08) -> bool:
+        if self.equirectangular:
+            return True
         dx = (self.x1 - self.x0) * pad
         dy = (self.y1 - self.y0) * pad
         return (self.x0 - dx <= rx <= self.x1 + dx) and (self.y0 - dy <= ry <= self.y1 + dy)
+
+    def in_view(self, lon_deg: float, lat_deg: float, pad: float = 0.08) -> bool:
+        if self.equirectangular:
+            return True
+        return self.raw_in_view(*project_raw(lon_deg, lat_deg), pad=pad)
+
+    def inverse_grid(self, mw: int, mh: int) -> Tuple[np.ndarray, np.ndarray]:
+        if self.equirectangular:
+            lon_1d = (-180.0 + (np.arange(mw, dtype=np.float32) + 0.5) * (360.0 / mw))
+            lat_1d = (90.0 - (np.arange(mh, dtype=np.float32) + 0.5) * (180.0 / mh))
+            return (
+                np.broadcast_to(lon_1d[None, :], (mh, mw)),
+                np.broadcast_to(lat_1d[:, None], (mh, mw)),
+            )
+        rx_1d = self.x0 + (np.arange(mw, dtype=np.float64) + 0.5) * (self.x1 - self.x0) / mw
+        ry_1d = self.y0 + (np.arange(mh, dtype=np.float64) + 0.5) * (self.y1 - self.y0) / mh
+        return inverse_raw_grid(rx_1d, ry_1d)
 
 
 def ring_in_core(iso: str, ring: List[List[float]]) -> bool:
@@ -250,22 +279,26 @@ def iter_lines(geom: dict) -> Iterable[List[List[float]]]:
 def trace_ring(cr: cairo.Context, ring: List[List[float]], vp: Viewport, scale_xy: float = 1.0) -> None:
     if len(ring) < 3:
         return
-    prev_px, prev_py = vp.project(ring[0][0], ring[0][1])
+    prev_lat = ring[0][1]
+    prev_px, prev_py = vp.project(ring[0][0], prev_lat)
     prev_px *= scale_xy
     prev_py *= scale_xy
     cr.move_to(prev_px, prev_py)
     jump_limit = vp.width * scale_xy * 0.45
     jumped = False
     for pt in ring[1:]:
-        px, py = vp.project(pt[0], pt[1])
+        lat = pt[1]
+        px, py = vp.project(pt[0], lat)
         px *= scale_xy
         py *= scale_xy
-        if abs(px - prev_px) > jump_limit:
+        is_south_pole_edge = vp.equirectangular and prev_lat <= -88.5 and lat <= -88.5
+        if abs(px - prev_px) > jump_limit and not is_south_pole_edge:
             cr.move_to(px, py)
             jumped = True
         else:
             cr.line_to(px, py)
         prev_px, prev_py = px, py
+        prev_lat = lat
     if not jumped:
         cr.close_path()
 
@@ -452,9 +485,8 @@ def build_25d_terrain_surface(
 ) -> cairo.ImageSurface:
     """Build real satellite land-cover illustrated canvas + true 2.5D extruded relief."""
     _ = desert_mask  # Real land-cover raster drives deserts, steppes, forests & jungles directly
-    rx_1d = vp.x0 + (np.arange(mw, dtype=np.float64) + 0.5) * (vp.x1 - vp.x0) / mw
-    ry_1d = vp.y0 + (np.arange(mh, dtype=np.float64) + 0.5) * (vp.y1 - vp.y0) / mh
-    lon, lat = inverse_raw_grid(rx_1d, ry_1d)
+    lon, lat = vp.inverse_grid(mw, mh)
+    abs_lat = np.abs(lat)
 
     n1 = smooth_noise(mh, mw, 13, 22, seed=101)
     n2 = smooth_noise(mh, mw, 28, 48, seed=202)
@@ -515,15 +547,15 @@ def build_25d_terrain_surface(
         real_tundra_barren = (
             smoothstep(0.73, 0.81, lum)
             * (1.0 - smoothstep(0.035, 0.085, chroma))
-            * smoothstep(42.0, 56.0, lat)
+            * smoothstep(42.0, 56.0, abs_lat)
         )
     else:
         rgb = np.broadcast_to(np.array([0.45, 0.67, 0.37], dtype=np.float32), (mh, mw, 3)).copy()
         real_tundra_barren = np.zeros((mh, mw), dtype=np.float32)
 
     # Snow & alpine frost: real glaciers + real SRTM high-elevation snowline + real northern
-    # tundra/Nordic/Hokkaido winter snow (shaped by elevation & NE2 tundra, not harsh bars)
-    alt_snow_thresh = 0.13 + 0.43 * (1.0 - smoothstep(26.0, 62.0, lat))
+    # tundra/Nordic/Hokkaido/Antarctic snow (shaped by elevation & NE2 tundra, not harsh bars)
+    alt_snow_thresh = 0.13 + 0.43 * (1.0 - smoothstep(26.0, 62.0, abs_lat))
     alt_snow = smoothstep(alt_snow_thresh - 0.08, alt_snow_thresh + 0.10, elev)
 
     alt_rock_thresh = alt_snow_thresh - 0.13
@@ -537,6 +569,7 @@ def build_25d_terrain_surface(
         arctic_snow_lat + 2.4,
         lat + elev * 14.0 + wobble * 0.75,
     )
+    antarctic_snow = smoothstep(-61.0, -66.5, lat + wobble * 0.5)
     hokkaido_snow = (
         smoothstep(42.0, 43.6, lat + elev * 6.0 + wobble * 0.4)
         * (1.0 - smoothstep(45.8, 48.0, lat + wobble * 0.4))
@@ -551,6 +584,7 @@ def build_25d_terrain_surface(
             alt_snow,
             real_tundra_barren * 0.92,
             arctic_snow * 0.88,
+            antarctic_snow * 1.15,
             cold_soft * 0.82,
             hokkaido_snow,
         ])
@@ -612,32 +646,34 @@ def build_25d_terrain_surface(
     rgb = np.clip(rgb + ridge_hi[..., None], 0.0, 1.0)
     rgb = np.clip(rgb + ((n3 - 0.5) * 0.025)[..., None], 0.0, 1.0)
 
-    # Exact back-to-front 2.5D vertical mountain extrusion
-    max_lift = max(8, int(round(20.0 * (mw / 2880.0))))
-    lift = np.round(np.clip(h_relief * max_lift, 0.0, max_lift)).astype(np.int32)
-    lift[land_mask < 0.45] = 0
-
-    cliff_rgb = np.clip(
-        rgb * np.array([0.62, 0.64, 0.74], dtype=np.float32)
-        + np.array([0.05, 0.06, 0.10], dtype=np.float32),
-        0.0,
-        1.0,
-    )
-
+    # Exact back-to-front 2.5D vertical mountain extrusion (disabled in equirectangular
+    # globe mode so surface geography aligns 1:1 with spherical coordinates & water mask)
     out_rgb = rgb.copy()
     out_alpha = land_mask.copy()
 
-    for s in range(1, max_lift + 1):
-        src_lift = lift[s:, :]
-        hit = src_lift >= s
-        if not np.any(hit):
-            continue
-        is_crest = src_lift == s
-        src_col = np.where(is_crest[..., None], rgb[s:, :], cliff_rgb[s:, :])
-        dst_slice = out_rgb[:-s, :]
-        dst_a = out_alpha[:-s, :]
-        dst_slice[hit] = src_col[hit]
-        dst_a[hit] = np.maximum(dst_a[hit], land_mask[s:, :][hit])
+    if not vp.equirectangular:
+        max_lift = max(8, int(round(20.0 * (mw / 2880.0))))
+        lift = np.round(np.clip(h_relief * max_lift, 0.0, max_lift)).astype(np.int32)
+        lift[land_mask < 0.45] = 0
+
+        cliff_rgb = np.clip(
+            rgb * np.array([0.62, 0.64, 0.74], dtype=np.float32)
+            + np.array([0.05, 0.06, 0.10], dtype=np.float32),
+            0.0,
+            1.0,
+        )
+
+        for s in range(1, max_lift + 1):
+            src_lift = lift[s:, :]
+            hit = src_lift >= s
+            if not np.any(hit):
+                continue
+            is_crest = src_lift == s
+            src_col = np.where(is_crest[..., None], rgb[s:, :], cliff_rgb[s:, :])
+            dst_slice = out_rgb[:-s, :]
+            dst_a = out_alpha[:-s, :]
+            dst_slice[hit] = src_col[hit]
+            dst_a[hit] = np.maximum(dst_a[hit], land_mask[s:, :][hit])
 
     a_clamped = np.clip(out_alpha, 0.0, 1.0)
     premul = np.clip(out_rgb * a_clamped[..., None], 0.0, 1.0)
@@ -656,6 +692,149 @@ def build_25d_terrain_surface(
     )
 
 
+def render_night_map(
+    vp: Viewport,
+    nw: int,
+    nh: int,
+    land_mask: np.ndarray,
+    lake_rings: Sequence[List[List[float]]],
+    trunk_hwys: Sequence[List[List[float]]],
+    major_rails: Sequence[List[List[float]]],
+    urban_areas_path: Optional[Path],
+    populated_places_path: Optional[Path],
+    out_path: Path,
+) -> None:
+    """Render RGBA night-lights + water-mask texture for the live 3D globe shader.
+
+    RGB: warm illustrated golden-amber city lights & illuminated corridors.
+    A:   water/ocean mask (255 = ocean/lakes for solar specular glint, 0 = land).
+    """
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, nw, nh)
+    cr = cairo.Context(surf)
+    cr.set_antialias(cairo.ANTIALIAS_BEST)
+    cr.set_source_rgba(0.0, 0.0, 0.0, 1.0)
+    cr.paint()
+
+    sx = nw / float(vp.width)
+    nscale = nw / 2048.0
+
+    # 1. Soft illuminated highway & railway corridors linking cities
+    cr.set_line_cap(cairo.LINE_CAP_ROUND)
+    cr.set_line_join(cairo.LINE_JOIN_ROUND)
+    if trunk_hwys:
+        for line in trunk_hwys:
+            if len(line) < 2:
+                continue
+            prev_px, prev_py = vp.project(line[0][0], line[0][1])
+            prev_px *= sx
+            prev_py *= sx
+            cr.move_to(prev_px, prev_py)
+            jlim = nw * 0.35
+            for pt in line[1:]:
+                px, py = vp.project(pt[0], pt[1])
+                px *= sx
+                py *= sx
+                if abs(px - prev_px) > jlim:
+                    cr.move_to(px, py)
+                else:
+                    cr.line_to(px, py)
+                prev_px, prev_py = px, py
+        cr.set_source_rgba(0.95, 0.56, 0.16, 0.16)
+        cr.set_line_width(1.15 * nscale)
+        cr.stroke()
+
+    if major_rails:
+        for line in major_rails:
+            if len(line) < 2:
+                continue
+            prev_px, prev_py = vp.project(line[0][0], line[0][1])
+            prev_px *= sx
+            prev_py *= sx
+            cr.move_to(prev_px, prev_py)
+            jlim = nw * 0.35
+            for pt in line[1:]:
+                px, py = vp.project(pt[0], pt[1])
+                px *= sx
+                py *= sx
+                if abs(px - prev_px) > jlim:
+                    cr.move_to(px, py)
+                else:
+                    cr.line_to(px, py)
+                prev_px, prev_py = px, py
+        cr.set_source_rgba(0.96, 0.62, 0.22, 0.14)
+        cr.set_line_width(0.95 * nscale)
+        cr.stroke()
+
+    # 2. Real metropolitan & urban area footprints (Natural Earth 1:10m)
+    if urban_areas_path is not None and urban_areas_path.is_file():
+        ua_data = json.loads(urban_areas_path.read_text(encoding="utf-8"))
+        for feat in ua_data.get("features") or []:
+            for ring in iter_rings(feat.get("geometry") or {}):
+                trace_ring(cr, ring, vp, scale_xy=sx)
+        cr.set_source_rgba(1.0, 0.70, 0.24, 0.52)
+        cr.fill()
+
+    # 3. Populated places scaled by log10(population) with warm golden-white cores
+    if populated_places_path is not None and populated_places_path.is_file():
+        pp_data = json.loads(populated_places_path.read_text(encoding="utf-8"))
+        cr.set_operator(cairo.OPERATOR_ADD)
+        for feat in pp_data.get("features") or []:
+            geom = feat.get("geometry") or {}
+            if geom.get("type") != "Point":
+                continue
+            coords = geom.get("coordinates") or []
+            if len(coords) < 2:
+                continue
+            props = feat.get("properties") or {}
+            pop = float(props.get("pop_max") or props.get("POP_MAX") or 10000.0)
+            t = max(0.0, min(1.0, (math.log10(max(pop, 4000.0)) - 3.6) / 3.9))
+            rad = (0.9 + 4.4 * (t ** 1.15)) * nscale
+            strength = 0.28 + 0.72 * t
+            px, py = vp.project(coords[0], coords[1])
+            px *= sx
+            py *= sx
+            pat = cairo.RadialGradient(px, py, 0.0, px, py, rad)
+            pat.add_color_stop_rgba(0.0, 1.0, 0.94, 0.70, strength)
+            pat.add_color_stop_rgba(0.35, 1.0, 0.68, 0.24, strength * 0.65)
+            pat.add_color_stop_rgba(1.0, 0.95, 0.45, 0.08, 0.0)
+            cr.set_source(pat)
+            cr.arc(px, py, rad, 0.0, 2.0 * math.pi)
+            cr.fill()
+        cr.set_operator(cairo.OPERATOR_OVER)
+
+    surf.flush()
+    stride = surf.get_stride()
+    raw = np.frombuffer(surf.get_data(), dtype=np.uint8).reshape((nh, stride // 4, 4))[:, :nw, :]
+    crisp = np.stack(
+        [raw[..., 2], raw[..., 1], raw[..., 0]], axis=-1
+    ).astype(np.float32) / 255.0
+
+    # Multi-radius bloom with gentle photographic tone-map so dense metro areas stay crisp
+    r_mid = max(2, int(round(2.5 * nscale)))
+    r_wide = max(4, int(round(6.5 * nscale)))
+    bloom_mid = np.stack([box_blur(crisp[..., c], radius=r_mid, passes=2) for c in range(3)], axis=-1)
+    bloom_wide = np.stack([box_blur(crisp[..., c], radius=r_wide, passes=2) for c in range(3)], axis=-1)
+
+    raw_glow = crisp * 0.68 + bloom_mid * 0.60 + bloom_wide * 0.30
+    glow = np.clip(raw_glow / (1.0 + 0.55 * raw_glow), 0.0, 1.0)
+    # Keep glow concentrated on land with soft harbor spill near coastal cities
+    land_halo = np.clip(box_blur(land_mask, radius=max(2, int(round(3.0 * nscale))), passes=1) * 1.4, 0.0, 1.0)
+    glow *= land_halo[..., None]
+
+    # Alpha = crisp water mask (ocean + lakes) for live solar specular glint
+    lake_mask = rasterize_mask(lake_rings, vp, nw, nh) if lake_rings else np.zeros((nh, nw), dtype=np.float32)
+    water_mask = np.clip((1.0 - land_mask) + lake_mask, 0.0, 1.0)
+
+    rgba = np.empty((nh, nw, 4), dtype=np.uint8)
+    rgba[..., 0] = np.clip(glow[..., 0] * 255.0, 0.0, 255.0).astype(np.uint8)
+    rgba[..., 1] = np.clip(glow[..., 1] * 255.0, 0.0, 255.0).astype(np.uint8)
+    rgba[..., 2] = np.clip(glow[..., 2] * 255.0, 0.0, 255.0).astype(np.uint8)
+    rgba[..., 3] = np.clip(water_mask * 255.0, 0.0, 255.0).astype(np.uint8)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(rgba, mode="RGBA").save(out_path, format="PNG", optimize=False)
+
+
 def render_map(
     countries_path: Path,
     out_path: Path,
@@ -671,98 +850,112 @@ def render_map(
     bathymetry_path: Optional[Path] = None,
     dem_path: Optional[Path] = None,
     landcover_path: Optional[Path] = None,
+    urban_areas_path: Optional[Path] = None,
+    populated_places_path: Optional[Path] = None,
+    night_output_path: Optional[Path] = None,
+    equirectangular: bool = False,
     margin_x: float = 0.060,
     margin_y: float = 0.075,
 ) -> None:
     data = json.loads(countries_path.read_text(encoding="utf-8"))
     features = data.get("features") or []
 
-    # 1. Exact Bimodal S-Curve Cylindrical bounding hull of the 10 core countries
-    found = set()
-    min_x = float("inf")
-    max_x = float("-inf")
-    min_y = float("inf")
-    max_y = float("-inf")
-
-    hull_rings: List[List[List[float]]] = []
-    iceland_rings: List[List[List[float]]] = []
     all_rings: List[List[List[float]]] = []
+    if equirectangular:
+        for feat in features:
+            geom = feat.get("geometry") or {}
+            for ring in iter_rings(geom):
+                all_rings.append(ring)
+        if height is None or height <= 0:
+            height = max(1, width // 2)
+        vp = Viewport(-180.0, 180.0, -90.0, 90.0, width, height, equirectangular=True)
+        visible_rings = all_rings
+    else:
+        # 1. Exact Bimodal S-Curve Cylindrical bounding hull of the 10 core countries
+        found = set()
+        min_x = float("inf")
+        max_x = float("-inf")
+        min_y = float("inf")
+        max_y = float("-inf")
 
-    for feat in features:
-        props = feat.get("properties") or {}
-        iso = props.get("ADM0_A3") or props.get("ISO_A3") or ""
-        geom = feat.get("geometry") or {}
-        is_hull = iso in HULL_ISO3
-        if is_hull:
-            found.add(iso)
-        for ring in iter_rings(geom):
-            all_rings.append(ring)
-            if iso == "ISL":
-                iceland_rings.append(ring)
-            if is_hull and ring_in_core(iso, ring):
-                for pt in ring:
-                    rx, ry = project_raw(pt[0], pt[1])
-                    if rx < min_x:
-                        min_x = rx
-                    if rx > max_x:
-                        max_x = rx
-                    if ry < min_y:
-                        min_y = ry
-                    if ry > max_y:
-                        max_y = ry
-                hull_rings.append(ring)
+        hull_rings: List[List[List[float]]] = []
+        iceland_rings: List[List[List[float]]] = []
 
-    missing = HULL_ISO3 - found
-    if missing:
-        raise ValueError(f"Missing target countries in GeoJSON: {sorted(missing)}")
+        for feat in features:
+            props = feat.get("properties") or {}
+            iso = props.get("ADM0_A3") or props.get("ISO_A3") or ""
+            geom = feat.get("geometry") or {}
+            is_hull = iso in HULL_ISO3
+            if is_hull:
+                found.add(iso)
+            for ring in iter_rings(geom):
+                all_rings.append(ring)
+                if iso == "ISL":
+                    iceland_rings.append(ring)
+                if is_hull and ring_in_core(iso, ring):
+                    for pt in ring:
+                        rx, ry = project_raw(pt[0], pt[1])
+                        if rx < min_x:
+                            min_x = rx
+                        if rx > max_x:
+                            max_x = rx
+                        if ry < min_y:
+                            min_y = ry
+                        if ry > max_y:
+                            max_y = ry
+                    hull_rings.append(ring)
 
-    # Add clean margins on all sides while keeping the left edge strictly east of Iceland
-    span_x = max_x - min_x
-    span_y = max_y - min_y
-    bx0 = min_x - span_x * margin_x
-    iceland_east_x = max(
-        (project_raw(pt[0], pt[1])[0] for r in iceland_rings for pt in r),
-        default=float("-inf"),
-    )
-    # Keep well east of Iceland's easternmost cape so neither land nor surf glow enters frame
-    min_allowed_x0 = project_raw(-12.3, 65.0)[0]
-    if iceland_east_x > float("-inf"):
-        bx0 = max(bx0, iceland_east_x + 1.35, min_allowed_x0)
-    # Cap the right edge just east of Sapporo (141.35E) and Honshu (141.99E)
-    # so eastern Hokkaido, Kurils, Guam, and Marianas stay out of frame.
-    max_allowed_x1 = project_raw(142.4, 43.0)[0]
-    bx1 = min(max_x + span_x * margin_x, max_allowed_x1)
-    by0 = min_y - span_y * margin_y
-    by1 = max_y + span_y * margin_y
+        missing = HULL_ISO3 - found
+        if missing:
+            raise ValueError(f"Missing target countries in GeoJSON: {sorted(missing)}")
 
-    if height is None or height <= 0:
-        height = max(1, int(round(width * (by1 - by0) / (bx1 - bx0))))
+        # Add clean margins on all sides while keeping the left edge strictly east of Iceland
+        span_x = max_x - min_x
+        span_y = max_y - min_y
+        bx0 = min_x - span_x * margin_x
+        iceland_east_x = max(
+            (project_raw(pt[0], pt[1])[0] for r in iceland_rings for pt in r),
+            default=float("-inf"),
+        )
+        # Keep well east of Iceland's easternmost cape so neither land nor surf glow enters frame
+        min_allowed_x0 = project_raw(-12.3, 65.0)[0]
+        if iceland_east_x > float("-inf"):
+            bx0 = max(bx0, iceland_east_x + 1.35, min_allowed_x0)
+        # Cap the right edge just east of Sapporo (141.35E) and Honshu (141.99E)
+        # so eastern Hokkaido, Kurils, Guam, and Marianas stay out of frame.
+        max_allowed_x1 = project_raw(142.4, 43.0)[0]
+        bx1 = min(max_x + span_x * margin_x, max_allowed_x1)
+        by0 = min_y - span_y * margin_y
+        by1 = max_y + span_y * margin_y
 
-    vp = Viewport(bx0, bx1, by0, by1, width, height)
+        if height is None or height <= 0:
+            height = max(1, int(round(width * (by1 - by0) / (bx1 - bx0))))
 
-    eps = 1e-3
-    for ring in hull_rings:
-        for pt in ring:
-            px, py = vp.project(pt[0], pt[1])
-            if not (-eps <= px <= width + eps and -eps <= py <= height + eps):
-                raise ValueError(f"Target country point outside canvas: ({px}, {py}) from {pt}")
+        vp = Viewport(bx0, bx1, by0, by1, width, height)
 
-    # Guarantee Sapporo (141.35E, 43.06N) stays cleanly inside frame
-    sap_x, sap_y = vp.project(141.35, 43.06)
-    if not (0.0 <= sap_x <= width and 0.0 <= sap_y <= height):
-        raise ValueError(f"Sapporo outside canvas: ({sap_x}, {sap_y})")
+        eps = 1e-3
+        for ring in hull_rings:
+            for pt in ring:
+                px, py = vp.project(pt[0], pt[1])
+                if not (-eps <= px <= width + eps and -eps <= py <= height + eps):
+                    raise ValueError(f"Target country point outside canvas: ({px}, {py}) from {pt}")
 
-    # Guarantee zero pixels of Iceland appear in frame
-    for ring in iceland_rings:
-        for pt in ring:
-            px, py = vp.project(pt[0], pt[1])
-            if px > -12.0 * (width / 1920.0) and 0.0 <= py <= height:
-                raise ValueError(f"Iceland point leaked into frame: ({px}, {py}) from {pt}")
+        # Guarantee Sapporo (141.35E, 43.06N) stays cleanly inside frame
+        sap_x, sap_y = vp.project(141.35, 43.06)
+        if not (0.0 <= sap_x <= width and 0.0 <= sap_y <= height):
+            raise ValueError(f"Sapporo outside canvas: ({sap_x}, {sap_y})")
 
-    visible_rings = [
-        ring for ring in all_rings
-        if any(vp.raw_in_view(*project_raw(pt[0], pt[1])) for pt in ring)
-    ]
+        # Guarantee zero pixels of Iceland appear in frame
+        for ring in iceland_rings:
+            for pt in ring:
+                px, py = vp.project(pt[0], pt[1])
+                if px > -12.0 * (width / 1920.0) and 0.0 <= py <= height:
+                    raise ValueError(f"Iceland point leaked into frame: ({px}, {py}) from {pt}")
+
+        visible_rings = [
+            ring for ring in all_rings
+            if any(vp.in_view(pt[0], pt[1]) for pt in ring)
+        ]
 
     desert_rings: List[List[List[float]]] = []
     cold_rings: List[List[List[float]]] = []
@@ -810,7 +1003,7 @@ def render_map(
         vp, mw, mh, land_mask, desert_mask, cold_mask, glacier_mask, dem_path, landcover_path
     )
 
-    scale = width / 1920.0
+    scale = (width / 1920.0) * (0.62 if equirectangular else 1.0)
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
     cr = cairo.Context(surface)
     cr.set_antialias(cairo.ANTIALIAS_BEST)
@@ -948,9 +1141,9 @@ def render_map(
         cr.stroke()
 
     # 8. Major highways & sea ferries (sleek cased ivory roads)
+    trunk_hwys: List[List[List[float]]] = []
     if roads_path is not None and roads_path.is_file():
         rd_data = json.loads(roads_path.read_text(encoding="utf-8"))
-        trunk_hwys: List[List[List[float]]] = []
         other_hwys: List[List[List[float]]] = []
         ferries: List[List[List[float]]] = []
 
@@ -1077,6 +1270,20 @@ def render_map(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     surface.write_to_png(str(out_path))
 
+    if night_output_path is not None:
+        render_night_map(
+            vp,
+            mw,
+            mh,
+            land_mask,
+            lake_rings,
+            trunk_hwys,
+            major_lines,
+            urban_areas_path,
+            populated_places_path,
+            night_output_path,
+        )
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1092,6 +1299,10 @@ def main() -> int:
     parser.add_argument("--bathymetry", type=Path, default=None, help="Optional ne_10m_bathymetry_K_200.geojson")
     parser.add_argument("--dem", type=Path, default=None, help="Optional equirectangular global elevation heightmap (NASA SRTM)")
     parser.add_argument("--landcover", type=Path, default=None, help="Optional equirectangular Natural Earth II land-cover raster (.tif or .zip)")
+    parser.add_argument("--urban-areas", type=Path, default=None, help="Optional ne_10m_urban_areas.geojson for night city lights")
+    parser.add_argument("--populated-places", type=Path, default=None, help="Optional ne_10m_populated_places_simple.geojson for night city lights")
+    parser.add_argument("--night-output", type=Path, default=None, help="Optional RGBA night-lights + water-mask PNG output path")
+    parser.add_argument("--equirectangular", action="store_true", help="Render full-world [-180..180]x[-90..90] equirectangular texture for live 3D globe")
     parser.add_argument("--width", type=int, default=5760, help="Output width in px (default: 5760)")
     parser.add_argument("--height", type=int, default=0, help="Output height in px (0 = exact padded hull aspect ratio)")
     args = parser.parse_args()
@@ -1110,6 +1321,10 @@ def main() -> int:
         bathymetry_path=args.bathymetry,
         dem_path=args.dem,
         landcover_path=args.landcover,
+        urban_areas_path=args.urban_areas,
+        populated_places_path=args.populated_places,
+        night_output_path=args.night_output,
+        equirectangular=args.equirectangular,
     )
     return 0
 

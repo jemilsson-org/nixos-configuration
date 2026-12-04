@@ -184,6 +184,16 @@ let
     hash = "sha256-Dpg4yzrLEM5GdLdKj3m9Wq4C5LcVGF1U8Bivr02UUfQ=";
   };
 
+  ne-10m-urban-areas = pkgs.fetchurl {
+    url = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_urban_areas.geojson";
+    sha256 = "15s4vlrakd1dah7vjy0dx0dl5aiyq2s9frsy547qrcm92vcgydji";
+  };
+
+  ne-10m-populated-places = pkgs.fetchurl {
+    url = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_populated_places_simple.geojson";
+    sha256 = "0by4bajq4wh013jqixnfnagr7hpfmx8canxvnv2xbjr0ldkshgzx";
+  };
+
   render-eurasia-map = pkgs.writers.writePython3 "render-eurasia-map"
     {
       libraries = with pkgs.python3Packages; [ pycairo numpy pillow ];
@@ -204,6 +214,27 @@ let
       --dem ${nasa-srtm-world} \
       --landcover ${ne2-50m-sr} \
       --width 5760 --height 0
+  '';
+
+  # Full-world 2:1 equirectangular textures (8192x4096 day + 4096x2048 RGBA night lights & water mask)
+  # for Niri's live GPU 3D globe shader with real-time solar terminator lighting.
+  earth-globe = pkgs.runCommand "earth-globe.png" { outputs = [ "out" "night" ]; } ''
+    ${render-eurasia-map} ${ne-50m-countries} "$out" \
+      --equirectangular \
+      --night-output "$night" \
+      --urban-areas ${ne-10m-urban-areas} \
+      --populated-places ${ne-10m-populated-places} \
+      --railroads ${ne-10m-railroads} \
+      --extra-railroads ${trainrouter-routes} \
+      --roads ${ne-10m-roads} \
+      --rivers ${ne-50m-rivers} \
+      --lakes ${ne-50m-lakes} \
+      --geog-polys ${ne-50m-geog-polys} \
+      --glaciers ${ne-50m-glaciers} \
+      --bathymetry ${ne-10m-bathymetry-200} \
+      --dem ${nasa-srtm-world} \
+      --landcover ${ne2-50m-sr} \
+      --width 8192 --height 4096
   '';
 in
 {
@@ -233,9 +264,10 @@ in
     niri-minimap
   ];
 
-  # High-res 2.5D Eurasia illustrated relief map spanning all monitors & workspaces
-  # (Norway, Sweden, Finland, Thailand, Cambodia, Laos; North up).
+  # High-res illustrated Eurasia map (static) + live 3D globe textures (day + night/water mask)
   environment.etc."wallpapers/eurasia-map.png".source = eurasia-map;
+  environment.etc."wallpapers/earth-day.png".source = earth-globe.out;
+  environment.etc."wallpapers/earth-night.png".source = earth-globe.night;
 
   # Select ~/.config/waybar/config-niri.jsonc under Niri and keep the default
   # ~/.config/waybar/config.jsonc untouched under Hyprland. Drop-in ExecStart
