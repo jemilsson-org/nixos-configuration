@@ -184,16 +184,6 @@ let
     hash = "sha256-Dpg4yzrLEM5GdLdKj3m9Wq4C5LcVGF1U8Bivr02UUfQ=";
   };
 
-  ne-10m-urban-areas = pkgs.fetchurl {
-    url = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_urban_areas.geojson";
-    sha256 = "15s4vlrakd1dah7vjy0dx0dl5aiyq2s9frsy547qrcm92vcgydji";
-  };
-
-  ne-10m-populated-places = pkgs.fetchurl {
-    url = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_populated_places_simple.geojson";
-    sha256 = "0by4bajq4wh013jqixnfnagr7hpfmx8canxvnv2xbjr0ldkshgzx";
-  };
-
   render-eurasia-map = pkgs.writers.writePython3 "render-eurasia-map"
     {
       libraries = with pkgs.python3Packages; [ pycairo numpy pillow ];
@@ -216,25 +206,85 @@ let
       --width 5760 --height 0
   '';
 
-  # Full-world 2:1 equirectangular textures (8192x4096 day + 4096x2048 RGBA night lights & water mask)
-  # for Niri's live GPU 3D globe shader with real-time solar terminator lighting.
-  earth-globe = pkgs.runCommand "earth-globe.png" { outputs = [ "out" "night" ]; } ''
-    ${render-eurasia-map} ${ne-50m-countries} "$out" \
-      --equirectangular \
-      --night-output "$night" \
-      --urban-areas ${ne-10m-urban-areas} \
-      --populated-places ${ne-10m-populated-places} \
-      --railroads ${ne-10m-railroads} \
-      --extra-railroads ${trainrouter-routes} \
-      --roads ${ne-10m-roads} \
-      --rivers ${ne-50m-rivers} \
-      --lakes ${ne-50m-lakes} \
-      --geog-polys ${ne-50m-geog-polys} \
-      --glaciers ${ne-50m-glaciers} \
-      --bathymetry ${ne-10m-bathymetry-200} \
-      --dem ${nasa-srtm-world} \
-      --landcover ${ne2-50m-sr} \
-      --width 8192 --height 4096
+  # Photorealistic 8K NASA Blue Marble / Black Marble / SRTM Normal / Specular textures
+  # (CC-BY 4.0 SolarSystemScope composites from NASA Visible Earth / VIIRS, hosted on Wikimedia Commons)
+  earth-daymap-8k = pkgs.fetchurl {
+    url = "https://upload.wikimedia.org/wikipedia/commons/0/04/Solarsystemscope_texture_8k_earth_daymap.jpg";
+    sha256 = "1g2awiprm6chnm614h4dfdxj9cxjz8lgas8cb7y1q93xdq5hdaw8";
+  };
+
+  earth-nightmap-8k = pkgs.fetchurl {
+    url = "https://upload.wikimedia.org/wikipedia/commons/b/b3/Solarsystemscope_texture_8k_earth_nightmap.jpg";
+    sha256 = "1xym58yaxb6wr79lbvpc12zjb9lvgac4zjp74p2c28jsb0xfi54q";
+  };
+
+  earth-specular-8k = pkgs.fetchurl {
+    url = "https://upload.wikimedia.org/wikipedia/commons/d/d8/Solarsystemscope_texture_8k_earth_specular_map.tif";
+    sha256 = "1yy3ipz1x5cic1rzg5ava4b0x0amxp3zi9m10as51p8lgzpnfkhr";
+  };
+
+  earth-normal-8k = pkgs.fetchurl {
+    url = "https://upload.wikimedia.org/wikipedia/commons/f/fb/Solarsystemscope_texture_8k_earth_normal_map.tif";
+    sha256 = "0nk38shcpx45g3ki95zxvi5xkgm94v01587m6ps57ij0wfyxpmkr";
+  };
+
+  # Pack photorealistic satellite Earth textures for Niri's live 3D globe shader:
+  #   out    : 8192x4096 RGB NASA Blue Marble satellite day surface (no borders/roads/tracks)
+  #   night  : 4096x2048 RGBA (RGB = NASA Black Marble VIIRS lights, A = satellite water specular mask)
+  #   normal : 4096x2048 RGB (R = nx, G = ny, B = normalized NASA SRTM elevation for seasonal snowline)
+  earth-globe = pkgs.runCommand "earth-globe-realistic"
+    {
+      outputs = [ "out" "night" "normal" ];
+      nativeBuildInputs = [ (pkgs.python3.withPackages (ps: [ ps.pillow ps.numpy ])) ];
+    } ''
+    python3 - \
+      ${earth-daymap-8k} ${earth-nightmap-8k} ${earth-specular-8k} ${earth-normal-8k} ${nasa-srtm-world} \
+      "$out" "$night" "$normal" <<'PYEOF'
+import sys
+import numpy as np
+from PIL import Image
+
+Image.MAX_IMAGE_PIXELS = None
+day_in, night_in, spec_in, norm_in, dem_in, day_out, night_out, norm_out = sys.argv[1:9]
+
+# 1. 8K satellite daymap (clean realistic Blue Marble)
+day_im = Image.open(day_in).convert("RGB")
+if day_im.size != (8192, 4096):
+    day_im = day_im.resize((8192, 4096), Image.Resampling.LANCZOS)
+day_im.save(day_out, format="PNG", optimize=False)
+
+# 2. 4K RGBA night lights (RGB = NASA Black Marble, A = satellite water specular mask)
+night_im = Image.open(night_in).convert("RGB").resize((4096, 2048), Image.Resampling.LANCZOS)
+spec_im = Image.open(spec_in).convert("L").resize((4096, 2048), Image.Resampling.LANCZOS)
+night_arr = np.asarray(night_im, dtype=np.float32) / 255.0
+night_arr = np.power(np.clip(night_arr, 0.0, 1.0), 0.92)
+spec_arr = np.asarray(spec_im, dtype=np.uint8)
+rgba = np.empty((2048, 4096, 4), dtype=np.uint8)
+rgba[..., :3] = np.clip(night_arr * 255.0, 0.0, 255.0).astype(np.uint8)
+rgba[..., 3] = spec_arr
+Image.fromarray(rgba, mode="RGBA").save(night_out, format="PNG", optimize=False)
+
+# 3. 4K RGB terrain normal + SRTM elevation (R = nx, G = ny, B = normalized elevation 0..1)
+norm_im = Image.open(norm_in).convert("RGB").resize((4096, 2048), Image.Resampling.LANCZOS)
+dem_im = Image.open(dem_in).convert("L").resize((4096, 2048), Image.Resampling.BILINEAR)
+norm_arr = np.asarray(norm_im, dtype=np.uint8).copy()
+dem_arr = np.asarray(dem_im, dtype=np.float32)
+# SRTM+RAMP2 has sea level at pixel 12, Everest (8848m) at 255
+elev_u8 = np.clip((dem_arr - 12.0) / 243.0 * 255.0, 0.0, 255.0).astype(np.uint8)
+norm_arr[..., 2] = elev_u8
+Image.fromarray(norm_arr, mode="RGB").save(norm_out, format="PNG", optimize=False)
+PYEOF
+  '';
+
+  niri-earth-live-update-py = pkgs.writers.writePython3 "niri-earth-live-update-py"
+    {
+      libraries = with pkgs.python3Packages; [ pillow numpy ];
+      flakeIgnore = [ "E501" "W503" "W504" "E203" ];
+    }
+    (builtins.readFile ./niri-earth-live-update.py);
+
+  niri-earth-live-update = pkgs.writeShellScriptBin "niri-earth-live-update" ''
+    exec ${niri-earth-live-update-py} "$@"
   '';
 in
 {
@@ -262,12 +312,35 @@ in
     niri-monitor-setup
     niri-monitor-events
     niri-minimap
+    niri-earth-live-update
   ];
 
-  # High-res illustrated Eurasia map (static) + live 3D globe textures (day + night/water mask)
+  # High-res illustrated Eurasia map (static) + photorealistic live 3D Earth textures
   environment.etc."wallpapers/eurasia-map.png".source = eurasia-map;
   environment.etc."wallpapers/earth-day.png".source = earth-globe.out;
   environment.etc."wallpapers/earth-night.png".source = earth-globe.night;
+  environment.etc."wallpapers/earth-normal.png".source = earth-globe.normal;
+
+  # Hourly local forecast/walk-forward step (fetches ~70 KB pure weather JSON + ~5 KB NOAA Kp
+  # at most once every 6 hours; runs semi-Lagrangian offline walk-forward when offline).
+  systemd.user.services.niri-earth-live-update = {
+    description = "Update pure-data global weather grid and NOAA aurora Kp for Niri 3D globe";
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${niri-earth-live-update}/bin/niri-earth-live-update";
+    };
+  };
+
+  systemd.user.timers.niri-earth-live-update = {
+    description = "Hourly weather walk-forward and 6-hourly pure-data refresh for Niri 3D globe";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnStartupSec = "10s";
+      OnUnitActiveSec = "1h";
+      RandomizedDelaySec = "1m";
+      Persistent = true;
+    };
+  };
 
   # Select ~/.config/waybar/config-niri.jsonc under Niri and keep the default
   # ~/.config/waybar/config.jsonc untouched under Hyprland. Drop-in ExecStart

@@ -469,11 +469,13 @@
           niriMonitorSetup = findPkg "niri-monitor-setup";
           niriMonitorEvents = findPkg "niri-monitor-events";
           niriMinimap = findPkg "niri-minimap";
+          niriEarthLiveUpdate = findPkg "niri-earth-live-update";
           hyprMonitorSetup = findPkg "hypr-monitor-setup";
           niriPkg = cfg.programs.niri.package;
           eurasiaMap = cfg.environment.etc."wallpapers/eurasia-map.png".source;
           earthDay = cfg.environment.etc."wallpapers/earth-day.png".source;
           earthNight = cfg.environment.etc."wallpapers/earth-night.png".source;
+          earthNormal = cfg.environment.etc."wallpapers/earth-normal.png".source;
         in
         assert cfg.programs.niri.enable;
         assert cfg.programs.niri.package == niri-agent.packages.${system}.niri;
@@ -822,9 +824,12 @@ PYEOF
           # Verify niri-minimap wrapper resolves GTK4 + Gtk4LayerShell typelibs
           ${niriMinimap}/bin/niri-minimap --help >/dev/null
 
-          # Verify Eurasia static map + full-world live globe textures and Niri config parsing
-          python3 - "${eurasiaMap}" "${earthDay}" "${earthNight}" <<'PYEOF'
-import struct, sys
+          # Verify Eurasia static map + photorealistic live 3D globe textures, pure-data weather engine, and Niri KDL parsing
+          python3 - \
+            "${eurasiaMap}" "${earthDay}" "${earthNight}" "${earthNormal}" \
+            "${niriEarthLiveUpdate}/bin/niri-earth-live-update" <<'PYEOF'
+import http.server, json, struct, subprocess, sys, tempfile, threading, urllib.parse
+from pathlib import Path
 
 def png_dims(path):
     data = open(path, "rb").read(24)
@@ -833,10 +838,94 @@ def png_dims(path):
 
 w, h = png_dims(sys.argv[1])
 assert w == 5760 and 1800 <= h <= 4200, f"unexpected eurasia map dimensions: {w}x{h}"
-dw, dh = png_dims(sys.argv[2])
-assert (dw, dh) == (8192, 4096), f"unexpected earth-day dimensions: {dw}x{dh}"
-nw, nh = png_dims(sys.argv[3])
-assert (nw, nh) == (4096, 2048), f"unexpected earth-night dimensions: {nw}x{nh}"
+assert png_dims(sys.argv[2]) == (8192, 4096), f"unexpected earth-day dims: {png_dims(sys.argv[2])}"
+assert png_dims(sys.argv[3]) == (4096, 2048), f"unexpected earth-night dims: {png_dims(sys.argv[3])}"
+assert png_dims(sys.argv[4]) == (4096, 2048), f"unexpected earth-normal dims: {png_dims(sys.argv[4])}"
+
+updater = sys.argv[5]
+t0 = 1796342400.0  # 2026-12-04T00:00:00Z
+times = [int(t0 + i * 3600) for i in range(72)]
+sample_kp = json.dumps([{"time_tag": "2026-12-04T06:00:00", "Kp": 4.67}]).encode("utf-8")
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/forecast":
+            qs = urllib.parse.parse_qs(parsed.query)
+            lats = qs.get("latitude", ["0"])[0].split(",")
+            resp = [
+                {
+                    "hourly": {
+                        "time": times,
+                        "cloud_cover_low": [60] * len(times),
+                        "cloud_cover_mid": [30] * len(times),
+                        "cloud_cover_high": [45] * len(times),
+                        "wind_speed_100m": [14.0] * len(times),
+                        "wind_direction_100m": [270.0] * len(times),
+                        "snow_depth": [0.25] * len(times),
+                    }
+                }
+                for _ in lats
+            ]
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(resp).encode("utf-8"))
+        elif parsed.path == "/kp.json":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(sample_kp)
+        else:
+            self.send_response(404)
+            self.end_headers()
+    def log_message(self, *args):
+        pass
+
+srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+port = srv.server_address[1]
+t = threading.Thread(target=srv.serve_forever, daemon=True)
+t.start()
+try:
+    with tempfile.TemporaryDirectory() as td:
+        cache = Path(td)
+        # 1. Online pure-data fetch (72h forecast corpus + live snow_depth + NOAA Kp)
+        subprocess.run([
+            updater,
+            "--cache-dir", str(cache),
+            "--weather-api", f"http://127.0.0.1:{port}/forecast",
+            "--kp-url", f"http://127.0.0.1:{port}/kp.json",
+            "--now", str(t0 + 1800),
+            "--timeout", "5",
+        ], check=True)
+        assert png_dims(str(cache / "earth-weather.png")) == (180, 180)
+        assert (cache / "weather-corpus.npz").is_file()
+        assert (cache / "aurora-kp").read_text().strip() == "4.67"
+        online_bytes = (cache / "earth-weather.png").read_bytes()
+
+        # 2. Offline semi-Lagrangian walk-forward 5 days later (beyond 72h forecast)
+        subprocess.run([
+            updater,
+            "--cache-dir", str(cache),
+            "--offline",
+            "--now", str(t0 + 5 * 86400),
+        ], check=True)
+        assert png_dims(str(cache / "earth-weather.png")) == (180, 180)
+        assert (cache / "earth-weather.png").read_bytes() != online_bytes
+        kp_relaxed = float((cache / "aurora-kp").read_text().strip())
+        assert 2.0 <= kp_relaxed < 4.67, f"expected offline Kp relaxation, got {kp_relaxed}"
+
+    # 3. Cold-start offline (no network, empty cache -> built-in seasonal climatology)
+    with tempfile.TemporaryDirectory() as td:
+        cache = Path(td)
+        subprocess.run([
+            updater,
+            "--cache-dir", str(cache),
+            "--offline",
+            "--now", str(t0),
+        ], check=True)
+        assert png_dims(str(cache / "earth-weather.png")) == (180, 180)
+        assert (cache / "aurora-kp").read_text().strip() == "2.20"
+finally:
+    srv.shutdown()
 PYEOF
           kdl_check=$(mktemp --suffix=.kdl)
           cat > "$kdl_check" <<'EOF'
@@ -849,15 +938,28 @@ vector-backdrop {
     on
     image "/etc/wallpapers/earth-day.png"
     night-image "/etc/wallpapers/earth-night.png"
+    cloud-image "~/.cache/niri/earth-weather.png"
+    normal-image "/etc/wallpapers/earth-normal.png"
+    aurora-kp-file "~/.cache/niri/aurora-kp"
     projection "globe"
     center-lon 58.0
     center-lat 42.0
     scale 1.0
     parallax 0.35
     live-sun true
+    aurora true
+    animate-overview true
+    lock-orbit true
+    lock-orbit-speed 1.0
 }
 EOF
           ${niriPkg}/bin/niri validate -c "$kdl_check"
+
+          # Verify hypridle uses transparent swaylock under Niri (opaque on Hyprland)
+          # and keeps DPMS awake on AC past the 5min battery cutoff for the ISS lock screen.
+          grep -q 'NIRI_SOCKET.*color=00000000' ${./machines/jester/hypr/hypridle.conf}
+          grep -q '/sys/class/power_supply/\*' ${./machines/jester/hypr/hypridle.conf}
+          grep -q 'timeout = 2700' ${./machines/jester/hypr/hypridle.conf}
 
           touch "$out"
         '';

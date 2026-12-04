@@ -895,10 +895,10 @@
         "nixpkgs": "nixpkgs_7"
       },
       "locked": {
-        "lastModified": 1796369351,
-        "narHash": "sha256-GFMR/HEhOaZO2hfbAdMjGYD4wSC0275iiY+Tcjny7MU=",
+        "lastModified": 1796381166,
+        "narHash": "sha256-P7htZLzlq/1I6yVetgDmrulWoSKkw61pSK0jppVtvNo=",
         "ref": "feat/agent-seats",
-        "rev": "1137b613ad2b0ee3dc41610a768d4576b0f852da",
+        "rev": "e5e5cd756e72437dd432bd14ae2be75eac8d6a5e",
         "shallow": true,
         "type": "git",
         "url": "file:///home/jonas/workspace/niri"
