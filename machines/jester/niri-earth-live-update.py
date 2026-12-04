@@ -156,12 +156,18 @@ def climatology_fields(
     snow_cov = np.clip((np.abs(lat2d) - (snow_thresh - 4.0)) / 8.0, 0.0, 1.0)
     snow_cov = np.maximum(snow_cov, np.clip((-lat2d - 62.0) / 6.0, 0.0, 1.0))
 
+    # Seasonal 2m air temperature climatology (deg C) for sea ice & foliage offline fallback
+    temp_mean = 28.0 - 46.0 * np.power(np.abs(lat2d) / 90.0, 1.45)
+    temp_amp = (4.0 + 18.0 * np.clip(np.abs(lat2d) / 65.0, 0.0, 1.0) + 10.0 * continental)
+    temp_c = np.clip(temp_mean - temp_amp * local_winter, -45.0, 45.0)
+
     return (
         low_mid.astype(np.float32),
         high.astype(np.float32),
         wind_u.astype(np.float32),
         wind_v.astype(np.float32),
         snow_cov.astype(np.float32),
+        temp_c.astype(np.float32),
     )
 
 
@@ -188,13 +194,14 @@ def walk_forward_offline(
     wind_u: np.ndarray,
     wind_v: np.ndarray,
     snow_cov: np.ndarray,
+    temp_c: np.ndarray,
     start_unix: float,
     target_unix: float,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Semi-Lagrangian spherical advection + seasonal climatology relaxation for offline continuity."""
     dt_total = max(0.0, target_unix - start_unix)
     if dt_total <= 60.0:
-        return low_mid, high, wind_u, wind_v, snow_cov
+        return low_mid, high, wind_u, wind_v, snow_cov, temp_c
 
     # Cap multi-week jumps to 16 x 3h = 48h of synoptic evolution from climatology blend
     step_sec = 3.0 * 3600.0
@@ -213,16 +220,18 @@ def walk_forward_offline(
     wu = wind_u.astype(np.float32, copy=True)
     wv = wind_v.astype(np.float32, copy=True)
     sn = snow_cov.astype(np.float32, copy=True)
+    tc = temp_c.astype(np.float32, copy=True)
 
     # If offline for more than 48h, initialize partially toward current seasonal climatology first
     if dt_total > n_steps * step_sec:
-        c_lm, c_hi, c_wu, c_wv, c_sn = climatology_fields(t_start_eff)
+        c_lm, c_hi, c_wu, c_wv, c_sn, c_tc = climatology_fields(t_start_eff)
         decay = min(0.75, (dt_total - n_steps * step_sec) / (5.0 * 86_400.0))
         lm = lm * (1.0 - decay) + c_lm * decay
         hi = hi * (1.0 - decay) + c_hi * decay
         wu = wu * (1.0 - decay) + c_wu * decay
         wv = wv * (1.0 - decay) + c_wv * decay
         sn = sn * (1.0 - decay) + c_sn * decay
+        tc = tc * (1.0 - decay) + c_tc * decay
 
     relax = 0.09
     for step in range(1, n_steps + 1):
@@ -235,19 +244,20 @@ def walk_forward_offline(
 
         lm = bilinear_periodic(lm, src_x, src_y)
         hi = bilinear_periodic(hi, src_x, src_y)
-        c_lm, c_hi, c_wu, c_wv, c_sn = climatology_fields(t_cur)
+        c_lm, c_hi, c_wu, c_wv, c_sn, c_tc = climatology_fields(t_cur)
         lm = np.clip(lm * (1.0 - relax) + c_lm * relax, 0.0, 1.0)
         hi = np.clip(hi * (1.0 - relax) + c_hi * relax, 0.0, 1.0)
         wu = wu * (1.0 - relax * 1.5) + c_wu * (relax * 1.5)
         wv = wv * (1.0 - relax * 1.5) + c_wv * (relax * 1.5)
-        # Surface snow stays anchored to ground and relaxes slowly toward seasonal curve (tau ~ 72h)
+        # Surface snow & air temperature stay anchored and relax slowly toward seasonal curve
         sn = np.clip(sn * (1.0 - 0.04) + c_sn * 0.04, 0.0, 1.0)
+        tc = np.clip(tc * (1.0 - 0.05) + c_tc * 0.05, -45.0, 45.0)
 
-    return lm, hi, wu, wv, sn
+    return lm, hi, wu, wv, sn, tc
 
 
 def fetch_open_meteo_corpus(weather_api: str, timeout: float) -> Dict[str, np.ndarray]:
-    """Fetch 72-hour numerical cloud + wind + snow_depth forecast for the global 12x24 grid."""
+    """Fetch 72-hour numerical cloud + wind + snow_depth + temperature_2m forecast for the global 12x24 grid."""
     coords: List[Tuple[int, int, float, float]] = []
     for r, lat in enumerate(GRID_LATS):
         for c, lon in enumerate(GRID_LONS):
@@ -260,6 +270,7 @@ def fetch_open_meteo_corpus(weather_api: str, timeout: float) -> Dict[str, np.nd
     wind_u_all: Optional[np.ndarray] = None
     wind_v_all: Optional[np.ndarray] = None
     snow_all: Optional[np.ndarray] = None
+    temp_all: Optional[np.ndarray] = None
 
     for start in range(0, len(coords), batch_size):
         chunk = coords[start : start + batch_size]
@@ -267,7 +278,7 @@ def fetch_open_meteo_corpus(weather_api: str, timeout: float) -> Dict[str, np.nd
             {
                 "latitude": ",".join(f"{pt[2]:.2f}" for pt in chunk),
                 "longitude": ",".join(f"{pt[3]:.2f}" for pt in chunk),
-                "hourly": "cloud_cover_low,cloud_cover_mid,cloud_cover_high,wind_speed_100m,wind_direction_100m,snow_depth",
+                "hourly": "cloud_cover_low,cloud_cover_mid,cloud_cover_high,wind_speed_100m,wind_direction_100m,snow_depth,temperature_2m",
                 "wind_speed_unit": "ms",
                 "forecast_days": "3",
                 "timeformat": "unixtime",
@@ -291,6 +302,7 @@ def fetch_open_meteo_corpus(weather_api: str, timeout: float) -> Dict[str, np.nd
                 wind_u_all = np.zeros((nt, GRID_NLAT, GRID_NLON), dtype=np.float32)
                 wind_v_all = np.zeros((nt, GRID_NLAT, GRID_NLON), dtype=np.float32)
                 snow_all = np.zeros((nt, GRID_NLAT, GRID_NLON), dtype=np.float32)
+                temp_all = np.zeros((nt, GRID_NLAT, GRID_NLON), dtype=np.float32)
 
             nt = len(times_ref)
             cl = np.nan_to_num(np.asarray(hourly["cloud_cover_low"][:nt], dtype=np.float32), nan=0.0) / 100.0
@@ -300,19 +312,20 @@ def fetch_open_meteo_corpus(weather_api: str, timeout: float) -> Dict[str, np.nd
             wd = np.deg2rad(np.nan_to_num(np.asarray(hourly["wind_direction_100m"][:nt], dtype=np.float32), nan=0.0))
             sd_raw = hourly.get("snow_depth") or [0.0] * nt
             sd = np.maximum(np.nan_to_num(np.asarray(sd_raw[:nt], dtype=np.float32), nan=0.0), 0.0)
+            t2_raw = hourly.get("temperature_2m") or [12.0] * nt
+            t2 = np.nan_to_num(np.asarray(t2_raw[:nt], dtype=np.float32), nan=12.0)
 
             assert low_mid_all is not None and high_all is not None
-            assert wind_u_all is not None and wind_v_all is not None and snow_all is not None
-            # Combine low + mid clouds with physical random-overlap approximation
+            assert wind_u_all is not None and wind_v_all is not None
+            assert snow_all is not None and temp_all is not None
             low_mid_all[:, r, c] = np.clip(1.0 - (1.0 - cl) * (1.0 - cm), 0.0, 1.0)
             high_all[:, r, c] = np.clip(ch, 0.0, 1.0)
-            # Meteorological direction is "wind coming FROM", so flow vector is -sin/-cos
             wind_u_all[:, r, c] = np.clip(-ws * np.sin(wd), -MAX_WIND_MS, MAX_WIND_MS)
             wind_v_all[:, r, c] = np.clip(-ws * np.cos(wd), -MAX_WIND_MS, MAX_WIND_MS)
-            # Smooth log-scaled snow coverage: 0m -> 0.0, 0.05m -> 0.32, 0.12m -> 0.57, 0.35m+ -> 1.0
             snow_all[:, r, c] = np.clip(np.log1p(sd * 18.0) / math.log1p(0.35 * 18.0), 0.0, 1.0)
+            temp_all[:, r, c] = np.clip(t2, -45.0, 45.0)
 
-    assert times_ref is not None and low_mid_all is not None and snow_all is not None
+    assert times_ref is not None and low_mid_all is not None and snow_all is not None and temp_all is not None
     return {
         "times": times_ref,
         "low_mid": low_mid_all,
@@ -320,6 +333,7 @@ def fetch_open_meteo_corpus(weather_api: str, timeout: float) -> Dict[str, np.nd
         "wind_u": wind_u_all,
         "wind_v": wind_v_all,
         "snow": snow_all,
+        "temp_c": temp_all,
         "fetched_at": np.array([time.time()], dtype=np.float64),
     }
 
@@ -327,31 +341,41 @@ def fetch_open_meteo_corpus(weather_api: str, timeout: float) -> Dict[str, np.nd
 def evaluate_weather_at(
     corpus: Optional[Dict[str, np.ndarray]],
     now_unix: float,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Interpolate forecast corpus at `now_unix`, or walk forward offline if stale/missing."""
     if corpus is None or len(corpus["times"]) == 0:
         return climatology_fields(now_unix)
 
     times = corpus["times"]
     has_snow = "snow" in corpus and corpus["snow"].shape == corpus["low_mid"].shape
+    has_temp = "temp_c" in corpus and corpus["temp_c"].shape == corpus["low_mid"].shape
     if now_unix <= float(times[0]):
-        sn0 = corpus["snow"][0] if has_snow else climatology_fields(now_unix)[4]
+        clim = climatology_fields(now_unix)
+        sn0 = corpus["snow"][0] if has_snow else clim[4]
+        tc0 = corpus["temp_c"][0] if has_temp else clim[5]
         return (
             corpus["low_mid"][0],
             corpus["high"][0],
             corpus["wind_u"][0],
             corpus["wind_v"][0],
             sn0,
+            tc0,
         )
     if now_unix <= float(times[-1]):
         idx = int(np.searchsorted(times, now_unix, side="right")) - 1
         idx = max(0, min(len(times) - 2, idx))
         t0, t1 = float(times[idx]), float(times[idx + 1])
         frac = float((now_unix - t0) / max(t1 - t0, 1.0))
+        clim = climatology_fields(now_unix)
         sn = (
             corpus["snow"][idx] * (1.0 - frac) + corpus["snow"][idx + 1] * frac
             if has_snow
-            else climatology_fields(now_unix)[4]
+            else clim[4]
+        )
+        tc = (
+            corpus["temp_c"][idx] * (1.0 - frac) + corpus["temp_c"][idx + 1] * frac
+            if has_temp
+            else clim[5]
         )
         return (
             corpus["low_mid"][idx] * (1.0 - frac) + corpus["low_mid"][idx + 1] * frac,
@@ -359,15 +383,19 @@ def evaluate_weather_at(
             corpus["wind_u"][idx] * (1.0 - frac) + corpus["wind_u"][idx + 1] * frac,
             corpus["wind_v"][idx] * (1.0 - frac) + corpus["wind_v"][idx + 1] * frac,
             sn,
+            tc,
         )
 
-    sn_last = corpus["snow"][-1] if has_snow else climatology_fields(float(times[-1]))[4]
+    clim_last = climatology_fields(float(times[-1]))
+    sn_last = corpus["snow"][-1] if has_snow else clim_last[4]
+    tc_last = corpus["temp_c"][-1] if has_temp else clim_last[5]
     return walk_forward_offline(
         corpus["low_mid"][-1],
         corpus["high"][-1],
         corpus["wind_u"][-1],
         corpus["wind_v"][-1],
         sn_last,
+        tc_last,
         float(times[-1]),
         now_unix,
     )
@@ -379,10 +407,11 @@ def encode_weather_rgba_png(
     wind_u: np.ndarray,
     wind_v: np.ndarray,
     snow_cov: np.ndarray,
+    temp_c: np.ndarray,
     out_w: int = OUT_W,
     out_h: int = OUT_H,
 ) -> bytes:
-    """Upsample (12, 24) spherical grid into 180x180 RGBA atlas (top=clouds+wind, bottom=live snow)."""
+    """Upsample (12, 24) spherical grid into 180x180 RGBA atlas (top=clouds+wind, bottom=snow+temp)."""
     out_lons = np.linspace(-180.0 + 180.0 / out_w, 180.0 - 180.0 / out_w, out_w, dtype=np.float64)
     out_lats = np.linspace(90.0 - 90.0 / out_h, -90.0 + 90.0 / out_h, out_h, dtype=np.float64)
 
@@ -396,6 +425,7 @@ def encode_weather_rgba_png(
     b = np.clip(bilinear_periodic(wind_u, lon_grid, lat_grid) / (2.0 * MAX_WIND_MS) + 0.5, 0.0, 1.0)
     a = np.clip(bilinear_periodic(wind_v, lon_grid, lat_grid) / (2.0 * MAX_WIND_MS) + 0.5, 0.0, 1.0)
     sn = np.clip(bilinear_periodic(snow_cov, lon_grid, lat_grid), 0.0, 1.0)
+    tc = np.clip((bilinear_periodic(temp_c, lon_grid, lat_grid) + 45.0) / 90.0, 0.0, 1.0)
 
     # Smoothly blend toward zonal mean near both poles (|lat| > 72 deg) to eliminate radial pole spokes
     pole_w = np.clip((np.abs(out_lats) - 72.0) / 14.0, 0.0, 1.0).astype(np.float32)
@@ -405,6 +435,7 @@ def encode_weather_rgba_png(
     b = b * (1.0 - pole_w) + 0.5 * pole_w
     a = a * (1.0 - pole_w) + 0.5 * pole_w
     sn = sn * (1.0 - pole_w) + np.mean(sn, axis=1, keepdims=True) * pole_w
+    tc = tc * (1.0 - pole_w) + np.mean(tc, axis=1, keepdims=True) * pole_w
 
     rgba = np.empty((out_h * 2, out_w, 4), dtype=np.uint8)
     # Top half (rows 0..out_h): clouds + wind vectors
@@ -412,10 +443,10 @@ def encode_weather_rgba_png(
     rgba[:out_h, :, 1] = np.round(g * 255.0).astype(np.uint8)
     rgba[:out_h, :, 2] = np.round(b * 255.0).astype(np.uint8)
     rgba[:out_h, :, 3] = np.round(a * 255.0).astype(np.uint8)
-    # Bottom half (rows out_h..2*out_h): R = live snow cover, G = 255 (valid flag)
+    # Bottom half (rows out_h..2*out_h): R = live snow cover, G = 255 (valid), B = temperature_2m (-45..+45 C)
     rgba[out_h:, :, 0] = np.round(sn * 255.0).astype(np.uint8)
     rgba[out_h:, :, 1] = 255
-    rgba[out_h:, :, 2] = 0
+    rgba[out_h:, :, 2] = np.round(tc * 255.0).astype(np.uint8)
     rgba[out_h:, :, 3] = 255
 
     buf = io.BytesIO()
@@ -470,8 +501,8 @@ def update_weather(
         except (urllib.error.URLError, OSError, ValueError, KeyError) as exc:
             print(f"niri-earth-live-update: weather fetch skipped, walking forward offline ({exc})", file=sys.stderr)
 
-    lm, hi, wu, wv, sn = evaluate_weather_at(corpus, now_unix)
-    png_bytes = encode_weather_rgba_png(lm, hi, wu, wv, sn)
+    lm, hi, wu, wv, sn, tc = evaluate_weather_at(corpus, now_unix)
+    png_bytes = encode_weather_rgba_png(lm, hi, wu, wv, sn, tc)
     atomic_write_bytes(cache_dir / "earth-weather.png", png_bytes)
 
 

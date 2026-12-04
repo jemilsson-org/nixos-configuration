@@ -865,6 +865,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         "wind_speed_100m": [14.0] * len(times),
                         "wind_direction_100m": [270.0] * len(times),
                         "snow_depth": [0.25] * len(times),
+                        "temperature_2m": [-4.5] * len(times),
                     }
                 }
                 for _ in lats
