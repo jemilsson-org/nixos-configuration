@@ -835,7 +835,7 @@ def png_dims(path):
     assert data[:8] == b"\x89PNG\r\n\x1a\n", f"invalid PNG signature: {path}"
     return struct.unpack(">II", data[16:24])
 
-assert png_dims(sys.argv[1]) == (8192, 4096), f"unexpected earth-day dims: {png_dims(sys.argv[1])}"
+assert png_dims(sys.argv[1]) == (16384, 8192), f"unexpected earth-day dims: {png_dims(sys.argv[1])}"
 assert png_dims(sys.argv[2]) == (8192, 4096), f"unexpected earth-night dims: {png_dims(sys.argv[2])}"
 assert png_dims(sys.argv[3]) == (8192, 4096), f"unexpected earth-normal dims: {png_dims(sys.argv[3])}"
 

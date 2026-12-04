@@ -132,13 +132,17 @@ let
     hash = "sha256-OEv65PAe2UO+5aBLJ7lxWu704Hh/dOkddHs4uJVPvR0=";
   };
 
-  # Photorealistic 8K NASA Blue Marble / Black Marble / SRTM Normal / Specular textures
-  # (CC-BY 4.0 SolarSystemScope composites from NASA Visible Earth / VIIRS, hosted on Wikimedia Commons)
-  earth-daymap-8k = pkgs.fetchurl {
-    url = "https://upload.wikimedia.org/wikipedia/commons/0/04/Solarsystemscope_texture_8k_earth_daymap.jpg";
-    sha256 = "1g2awiprm6chnm614h4dfdxj9cxjz8lgas8cb7y1q93xdq5hdaw8";
+  # Public-domain 24000x12000 snow-free NASA Blue Marble Next Generation (July 2004, Wikimedia Commons)
+  # Preserves real Earth geology, rivers, deltas & coral shelves while keeping Northern Hemisphere snow-free
+  # so live dynamic snow/no-snow and sea ice work cleanly in Niri's shader.
+  earth-daymap-24k = pkgs.fetchurl {
+    url = "https://upload.wikimedia.org/wikipedia/commons/8/8f/Whole_world_-_land_and_oceans_12000.jpg";
+    hash = "sha256-44lX7TmZNIZw14VVaaHmd1obLKeJ108VsEkSiJ0RYhk=";
+    curlOptsList = [ "-A" "NiriEarthGlobe/1.0 (https://nixos.org)" ];
   };
 
+  # Photorealistic 8K NASA Black Marble / SRTM Normal / Specular textures
+  # (CC-BY 4.0 SolarSystemScope composites from NASA Visible Earth / VIIRS, hosted on Wikimedia Commons)
   earth-nightmap-8k = pkgs.fetchurl {
     url = "https://upload.wikimedia.org/wikipedia/commons/b/b3/Solarsystemscope_texture_8k_earth_nightmap.jpg";
     sha256 = "1xym58yaxb6wr79lbvpc12zjb9lvgac4zjp74p2c28jsb0xfi54q";
@@ -154,92 +158,42 @@ let
     sha256 = "0nk38shcpx45g3ki95zxvi5xkgm94v01587m6ps57ij0wfyxpmkr";
   };
 
-  # Pack pure physical geophysical 8K atlases for Niri's 2.5D PBR Earth shader
-  # (analyzes real NASA satellite & 21.6K SRTM DEM data into physical channels — ZERO baked RGB photo!):
-  #   out    : 8192x4096 RGBA geophysical material atlas:
-  #              R = vegetation density / NDVI (0..1)
-  #              G = soil/rock aridity & iron-oxide warmth (0..1)
-  #              B = shallow coastal shelf (over water) / permanent glacier ice sheet (over land)
-  #              A = exact Euclidean coastline Signed Distance Field (0.5 = shoreline, >0.5 = land)
+  # Pack 16K/8K photographic Earth atlases for Niri's live 3D ISS globe shader:
+  #   out    : 16384x8192 RGB real snow-free NASA July Blue Marble albedo (fits GL_MAX_TEXTURE_SIZE=16384)
   #   night  : 8192x4096 RGBA (RGB = NASA Black Marble VIIRS lights, A = satellite water specular mask)
   #   normal : 8192x4096 RGBA 2.5D SRTM terrain relief atlas (derived from 21600x10800 NASA SRTM):
-  #              R = nx, G = ny (Scharr terrain normals), B = non-linear elevation pow(h, 0.68), A = local ruggedness
-  earth-globe = pkgs.runCommand "earth-globe-physical-25d"
+  #              R = nx, G = ny (Scharr + NASA normals), B = non-linear elevation pow(h, 0.68), A = local ruggedness
+  earth-globe = pkgs.runCommand "earth-globe-photoreal-16k"
     {
       outputs = [ "out" "night" "normal" ];
       nativeBuildInputs = [ (pkgs.python3.withPackages (ps: [ ps.pillow ps.numpy ps.scipy ])) ];
     } ''
     python3 - \
-      ${earth-daymap-8k} ${earth-nightmap-8k} ${earth-specular-8k} ${earth-normal-8k} ${nasa-srtm-world} \
+      ${earth-daymap-24k} ${earth-nightmap-8k} ${earth-specular-8k} ${earth-normal-8k} ${nasa-srtm-world} \
       "$out" "$night" "$normal" <<'PYEOF'
 import sys
 import numpy as np
 from PIL import Image
-from scipy.ndimage import distance_transform_edt, uniform_filter
+from scipy.ndimage import uniform_filter
 
 Image.MAX_IMAGE_PIXELS = None
 day_in, night_in, spec_in, norm_in, dem_in, day_out, night_out, norm_out = sys.argv[1:9]
 
-W, H = 8192, 4096
-
-# Load 8K satellite reflectance & water mask (used strictly as physical sensors to extract biome/shelf/SDF)
+# 1. Native 16K RGB real snow-free NASA July Blue Marble albedo
 day_im = Image.open(day_in).convert("RGB")
-if day_im.size != (W, H):
-    day_im = day_im.resize((W, H), Image.Resampling.LANCZOS)
-day_f = np.asarray(day_im, dtype=np.float32) / 255.0
+if day_im.size != (16384, 8192):
+    day_im = day_im.resize((16384, 8192), Image.Resampling.LANCZOS)
+day_im.save(day_out, format="PNG", compress_level=1)
+del day_im
+
+W, H = 8192, 4096
+lats_1d = np.linspace(90.0 - 90.0 / H, -90.0 + 90.0 / H, H, dtype=np.float32)[:, None]
 
 spec_im = Image.open(spec_in).convert("L")
 if spec_im.size != (W, H):
     spec_im = spec_im.resize((W, H), Image.Resampling.LANCZOS)
 spec_arr = np.asarray(spec_im, dtype=np.uint8)
 is_water = spec_arr >= 128
-is_land = ~is_water
-
-# 1. Exact 8K Euclidean Coastline Signed Distance Field (seamless periodic horizontally)
-# Pad 32px left/right for antimeridian wrap so SDF has zero seam at +-180 deg!
-pad = 32
-land_pad = np.concatenate([is_land[:, -pad:], is_land, is_land[:, :pad]], axis=1)
-dist_land = distance_transform_edt(land_pad)[:, pad:-pad].astype(np.float32)
-dist_water = distance_transform_edt(~land_pad)[:, pad:-pad].astype(np.float32)
-signed_px = np.where(is_land, dist_land - 0.5, -(dist_water - 0.5))
-coast_sdf = np.clip(0.5 + signed_px / 24.0, 0.0, 1.0)
-
-# Extract pure physical biome & bathymetry channels from real NASA satellite reflectance:
-r, g, b = day_f[..., 0], day_f[..., 1], day_f[..., 2]
-luma = 0.299 * r + 0.587 * g + 0.114 * b
-
-# Vegetation / NDVI-like canopy density on land (high where green dominates red & not bright snow/sand)
-green_excess = np.clip((g - 0.88 * r) * 5.2 + (g - b) * 1.4, 0.0, 1.0)
-dark_forest = np.clip((0.46 - luma) / 0.30, 0.0, 1.0) * np.clip((g - b) * 4.5 + 0.15, 0.0, 1.0)
-veg = np.clip(np.maximum(green_excess, dark_forest * 0.85), 0.0, 1.0)
-# Strip baked polar ice sheets from vegetation
-glacier_raw = np.clip((luma - 0.66) / 0.24, 0.0, 1.0) * np.clip(1.0 - np.abs(r - b) * 4.5, 0.0, 1.0)
-lats_1d = np.linspace(90.0 - 90.0 / H, -90.0 + 90.0 / H, H, dtype=np.float32)[:, None]
-# Permanent ice sheets: Greenland, Antarctica, and high-altitude bright glaciers
-permanent_glacier = np.where(
-    is_land,
-    np.clip(glacier_raw * np.where((lats_1d < -60.0) | (lats_1d > 58.0), 1.0, 0.85), 0.0, 1.0),
-    0.0,
-)
-veg = np.where(is_land, veg * (1.0 - permanent_glacier), 0.0)
-
-# Soil / rock aridity & warm mineral iron-oxide index (0=dark loam/basalt, 0.5=pale gravel, 0.85=Sahara ochre, 1.0=red desert)
-warm_red = np.clip((r - b) * 3.4, 0.0, 1.0)
-pale_dry = np.clip((luma - 0.26) / 0.42, 0.0, 1.0) * (1.0 - veg) * (1.0 - permanent_glacier)
-aridity = np.where(is_land, np.clip(0.55 * pale_dry + 0.65 * warm_red * (1.0 - 0.6 * veg), 0.0, 1.0), 0.0)
-
-# Shallow coastal shelf / coral reef / bathymetry over water (from real shallow-water cyan reflectance + coast proximity)
-water_shallow_col = np.clip((g + b - 2.0 * r) * 1.8 + (g - 0.10) * 2.4, 0.0, 1.0)
-coast_prox = np.clip(1.0 - dist_water / 22.0, 0.0, 1.0)
-shelf = np.where(is_water, np.clip(0.68 * water_shallow_col + 0.38 * (coast_prox ** 1.6), 0.0, 1.0), 0.0)
-shelf_or_glacier = np.where(is_water, shelf, permanent_glacier)
-
-geo_rgba = np.empty((H, W, 4), dtype=np.uint8)
-geo_rgba[..., 0] = np.round(veg * 255.0).astype(np.uint8)
-geo_rgba[..., 1] = np.round(aridity * 255.0).astype(np.uint8)
-geo_rgba[..., 2] = np.round(shelf_or_glacier * 255.0).astype(np.uint8)
-geo_rgba[..., 3] = np.round(coast_sdf * 255.0).astype(np.uint8)
-Image.fromarray(geo_rgba, mode="RGBA").save(day_out, format="PNG", optimize=False)
 
 # 2. Native 8K RGBA night lights (RGB = NASA Black Marble, A = satellite water specular mask)
 night_im = Image.open(night_in).convert("RGB")
@@ -249,7 +203,7 @@ night_arr = np.power(np.clip(np.asarray(night_im, dtype=np.float32) / 255.0, 0.0
 night_rgba = np.empty((H, W, 4), dtype=np.uint8)
 night_rgba[..., :3] = np.clip(night_arr * 255.0, 0.0, 255.0).astype(np.uint8)
 night_rgba[..., 3] = spec_arr
-Image.fromarray(night_rgba, mode="RGBA").save(night_out, format="PNG", optimize=False)
+Image.fromarray(night_rgba, mode="RGBA").save(night_out, format="PNG", compress_level=1)
 
 # 3. Native 8K RGBA 2.5D Terrain Heightfield, Scharr Normals & Ruggedness from 21600x10800 NASA SRTM DEM
 dem_full = Image.open(dem_in).convert("L")
