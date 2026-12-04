@@ -75,7 +75,7 @@ CORE_BOUNDS = {
     "KHM": (102.0, 108.0, 10.0, 15.0),
     "LAO": (100.0, 108.0, 13.8, 22.6),
     "SGP": (103.5, 104.2, 1.1, 1.5),
-    "JPN": (128.0, 146.5, 30.0, 46.0),
+    "JPN": (128.0, 142.0, 30.0, 42.0),
 }
 
 EXTRA_ARID_NAMES = {
@@ -728,7 +728,10 @@ def render_map(
     min_allowed_x0 = project_raw(-12.3, 65.0)[0]
     if iceland_east_x > float("-inf"):
         bx0 = max(bx0, iceland_east_x + 1.35, min_allowed_x0)
-    bx1 = max_x + span_x * margin_x
+    # Cap the right edge just east of Sapporo (141.35E) and Honshu (141.99E)
+    # so eastern Hokkaido, Kurils, Guam, and Marianas stay out of frame.
+    max_allowed_x1 = project_raw(142.4, 43.0)[0]
+    bx1 = min(max_x + span_x * margin_x, max_allowed_x1)
     by0 = min_y - span_y * margin_y
     by1 = max_y + span_y * margin_y
 
@@ -743,6 +746,11 @@ def render_map(
             px, py = vp.project(pt[0], pt[1])
             if not (-eps <= px <= width + eps and -eps <= py <= height + eps):
                 raise ValueError(f"Target country point outside canvas: ({px}, {py}) from {pt}")
+
+    # Guarantee Sapporo (141.35E, 43.06N) stays cleanly inside frame
+    sap_x, sap_y = vp.project(141.35, 43.06)
+    if not (0.0 <= sap_x <= width and 0.0 <= sap_y <= height):
+        raise ValueError(f"Sapporo outside canvas: ({sap_x}, {sap_y})")
 
     # Guarantee zero pixels of Iceland appear in frame
     for ring in iceland_rings:
