@@ -836,8 +836,8 @@ def png_dims(path):
     return struct.unpack(">II", data[16:24])
 
 assert png_dims(sys.argv[1]) == (8192, 4096), f"unexpected earth-day dims: {png_dims(sys.argv[1])}"
-assert png_dims(sys.argv[2]) == (4096, 2048), f"unexpected earth-night dims: {png_dims(sys.argv[2])}"
-assert png_dims(sys.argv[3]) == (4096, 2048), f"unexpected earth-normal dims: {png_dims(sys.argv[3])}"
+assert png_dims(sys.argv[2]) == (8192, 4096), f"unexpected earth-night dims: {png_dims(sys.argv[2])}"
+assert png_dims(sys.argv[3]) == (8192, 4096), f"unexpected earth-normal dims: {png_dims(sys.argv[3])}"
 
 updater = sys.argv[4]
 t0 = 1796342400.0  # 2026-12-04T00:00:00Z

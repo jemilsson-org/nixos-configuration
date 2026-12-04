@@ -156,8 +156,8 @@ let
 
   # Pack photorealistic satellite Earth textures for Niri's live 3D globe shader:
   #   out    : 8192x4096 RGB NASA Blue Marble satellite day surface (no borders/roads/tracks)
-  #   night  : 4096x2048 RGBA (RGB = NASA Black Marble VIIRS lights, A = satellite water specular mask)
-  #   normal : 4096x2048 RGB (R = nx, G = ny, B = normalized NASA SRTM elevation for seasonal snowline)
+  #   night  : 8192x4096 RGBA (RGB = NASA Black Marble VIIRS lights, A = satellite water specular mask)
+  #   normal : 8192x4096 RGB (R = nx, G = ny, B = normalized NASA SRTM elevation for seasonal snowline)
   earth-globe = pkgs.runCommand "earth-globe-realistic"
     {
       outputs = [ "out" "night" "normal" ];
@@ -179,20 +179,26 @@ if day_im.size != (8192, 4096):
     day_im = day_im.resize((8192, 4096), Image.Resampling.LANCZOS)
 day_im.save(day_out, format="PNG", optimize=False)
 
-# 2. 4K RGBA night lights (RGB = NASA Black Marble, A = satellite water specular mask)
-night_im = Image.open(night_in).convert("RGB").resize((4096, 2048), Image.Resampling.LANCZOS)
-spec_im = Image.open(spec_in).convert("L").resize((4096, 2048), Image.Resampling.LANCZOS)
+# 2. Native 8K RGBA night lights (RGB = NASA Black Marble, A = satellite water specular mask)
+night_im = Image.open(night_in).convert("RGB")
+if night_im.size != (8192, 4096):
+    night_im = night_im.resize((8192, 4096), Image.Resampling.LANCZOS)
+spec_im = Image.open(spec_in).convert("L")
+if spec_im.size != (8192, 4096):
+    spec_im = spec_im.resize((8192, 4096), Image.Resampling.LANCZOS)
 night_arr = np.asarray(night_im, dtype=np.float32) / 255.0
 night_arr = np.power(np.clip(night_arr, 0.0, 1.0), 0.92)
 spec_arr = np.asarray(spec_im, dtype=np.uint8)
-rgba = np.empty((2048, 4096, 4), dtype=np.uint8)
+rgba = np.empty((4096, 8192, 4), dtype=np.uint8)
 rgba[..., :3] = np.clip(night_arr * 255.0, 0.0, 255.0).astype(np.uint8)
 rgba[..., 3] = spec_arr
 Image.fromarray(rgba, mode="RGBA").save(night_out, format="PNG", optimize=False)
 
-# 3. 4K RGB terrain normal + SRTM elevation (R = nx, G = ny, B = normalized elevation 0..1)
-norm_im = Image.open(norm_in).convert("RGB").resize((4096, 2048), Image.Resampling.LANCZOS)
-dem_im = Image.open(dem_in).convert("L").resize((4096, 2048), Image.Resampling.BILINEAR)
+# 3. Native 8K RGB terrain normal + SRTM elevation (R = nx, G = ny, B = normalized elevation 0..1)
+norm_im = Image.open(norm_in).convert("RGB")
+if norm_im.size != (8192, 4096):
+    norm_im = norm_im.resize((8192, 4096), Image.Resampling.LANCZOS)
+dem_im = Image.open(dem_in).convert("L").resize((8192, 4096), Image.Resampling.LANCZOS)
 norm_arr = np.asarray(norm_im, dtype=np.uint8).copy()
 dem_arr = np.asarray(dem_im, dtype=np.float32)
 # SRTM+RAMP2 has sea level at pixel 12, Everest (8848m) at 255
