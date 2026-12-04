@@ -825,7 +825,7 @@ import struct, sys
 data = open(sys.argv[1], "rb").read(24)
 assert data[:8] == b"\x89PNG\r\n\x1a\n", "invalid PNG signature"
 w, h = struct.unpack(">II", data[16:24])
-assert w == 5760 and 1800 <= h <= 3600, f"unexpected map dimensions: {w}x{h}"
+assert w == 5760 and 1800 <= h <= 4200, f"unexpected map dimensions: {w}x{h}"
 PYEOF
           kdl_check=$(mktemp --suffix=.kdl)
           cat > "$kdl_check" <<'EOF'

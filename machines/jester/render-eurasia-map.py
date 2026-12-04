@@ -101,28 +101,27 @@ COLD_REGION_NAMES = {
 #   while cropping away the empty Sahara/Africa and Arctic Siberia corners.
 # ---------------------------------------------------------------------------
 def _sx_density(lon: float) -> float:
-    return (
-        0.88
-        + 0.52 * math.exp(-((lon - 16.0) / 19.0) ** 2)   # Strong Norway / Sweden / Finland focus
-        + 0.64 * math.exp(-((lon - 102.0) / 17.0) ** 2)  # Strong Thailand / Laos / Cambodia focus
-        - 0.14 * math.exp(-((lon - 60.0) / 18.0) ** 2)   # Light Central Asia compression
-    )
+    # Smoothly scales per-degree width from ~0.70 around 16E (62N, 52 km/deg)
+    # to ~1.54 around 102E (14N, 108 km/deg), giving true relative area (THA/SWE
+    # ~1.16x) AND ~1:1 conformal shapes in both Scandinavia and mainland SE Asia.
+    t = 0.5 * (1.0 + math.tanh((lon - 64.0) / 28.0))
+    return 0.70 + 0.84 * t
 
 
 def _sy_density(lat: float) -> float:
     clamped = max(-82.0, min(82.0, lat))
     return (
-        1.0 / math.cos(math.radians(0.76 * clamped))
-        + 0.44 * math.exp(-((clamped - 14.0) / 12.0) ** 2)  # Strong Thailand / Laos / Cambodia vertical focus
+        1.10 / math.cos(math.radians(0.62 * clamped))
+        + 0.36 * math.exp(-((clamped - 14.0) / 14.0) ** 2)
     )
 
 
 def _y_shift_scalar(lon: float) -> float:
-    return -13.0 * math.tanh((lon - 58.0) / 29.0)
+    return -10.5 * math.tanh((lon - 58.0) / 34.0)
 
 
 def _y_shift_array(lon: np.ndarray) -> np.ndarray:
-    return (-13.0 * np.tanh((lon - 58.0) / 29.0)).astype(np.float64)
+    return (-10.5 * np.tanh((lon - 58.0) / 34.0)).astype(np.float64)
 
 
 _LON_STEP = 0.1
