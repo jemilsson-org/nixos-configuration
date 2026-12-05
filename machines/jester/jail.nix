@@ -73,6 +73,7 @@ let
       curl
       fd
       file
+      ghidra
       jadx
       jdk17
       python3

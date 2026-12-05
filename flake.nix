@@ -1188,6 +1188,7 @@ EOF
           check_tool curl curl
           check_tool fd fd
           check_tool file file
+          check_tool ghidra ghidra ghidra-analyzeHeadless ghidra-sleigh
           check_tool jadx jadx
           check_tool jdk17 java javap
           check_tool python3 python3
