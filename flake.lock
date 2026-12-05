@@ -184,11 +184,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796401400,
-        "narHash": "sha256-LzsjPfNGAWUW45wWyjtLk9MYsAB45NkCx8JWB2Vw6xQ=",
+        "lastModified": 1796431666,
+        "narHash": "sha256-a9y3IB2nrsKdiPJFxdredoDAiXtA4cC0j8zzGOFaFZ0=",
         "ref": "refs/heads/master",
-        "rev": "bfc771cb47679f828a677d0aa1685c695489edfd",
-        "revCount": 509,
+        "rev": "c16648ef713338237d211323f8bfb657481eb4f4",
+        "revCount": 510,
         "type": "git",
         "url": "ssh://git@github.com/jemilsson/fafnir"
       },
@@ -1115,6 +1115,26 @@
         "type": "github"
       }
     },
+    "openssh-mldsa87-p384": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796426484,
+        "narHash": "sha256-/YKkwzwRgDiMyvM0RAptRWMIwCGmqjzeddnQGKEXCnQ=",
+        "owner": "jemilsson",
+        "repo": "openssh-mldsa87-p384",
+        "rev": "377c9740f1a2bc8ce4c48974d4a7baefbca7798a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "jemilsson",
+        "repo": "openssh-mldsa87-p384",
+        "type": "github"
+      }
+    },
     "papper": {
       "inputs": {
         "flake-utils": "flake-utils_7",
@@ -1173,6 +1193,7 @@
         "nixpkgs": "nixpkgs_8",
         "nixpkgs-jemilsson": "nixpkgs-jemilsson",
         "nixpkgs-unstable": "nixpkgs-unstable",
+        "openssh-mldsa87-p384": "openssh-mldsa87-p384",
         "papper": "papper",
         "syna": "syna"
       }

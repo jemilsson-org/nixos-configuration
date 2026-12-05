@@ -15,6 +15,10 @@
       url = "git+ssh://git@github.com/jemilsson/fafnir";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    openssh-mldsa87-p384 = {
+      url = "github:jemilsson/openssh-mldsa87-p384";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     syna = {
       url = "git+ssh://git@github.com/jemilsson/syna";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -79,7 +83,7 @@
     */
   };
 
-  outputs = { self, nixpkgs, nixpkgs-unstable, nixpkgs-jemilsson, fafnir, syna, claude-code, hyprland, papper, niri-agent, freebuds-app, libl2hc-rs, hamn, nixos-wsl }: # , agenix, agenix-rekey }: # bambu-studio,
+  outputs = { self, nixpkgs, nixpkgs-unstable, nixpkgs-jemilsson, fafnir, openssh-mldsa87-p384, syna, claude-code, hyprland, papper, niri-agent, freebuds-app, libl2hc-rs, hamn, nixos-wsl }: # , agenix, agenix-rekey }: # bambu-studio,
     let
       system = "x86_64-linux";
       overlay-unstable = final: prev: {
@@ -303,7 +307,7 @@
         };
 
         jester = nixpkgs.lib.nixosSystem {
-          specialArgs = { inherit hyprland papper niri-agent freebuds-app libl2hc-rs hamn; };
+          specialArgs = { inherit hyprland papper niri-agent freebuds-app libl2hc-rs hamn openssh-mldsa87-p384; };
           modules = [
             ({ config, pkgs, ... }: { nixpkgs.hostPlatform = system; nixpkgs.overlays = [ overlay-unstable overlay-jemilsson ]; })
             fafnir.nixosModules.default

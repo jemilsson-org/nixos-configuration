@@ -1,4 +1,4 @@
-{ config, lib, pkgs, stdenv, hyprland, papper, libl2hc-rs, ... }:
+{ config, lib, pkgs, stdenv, hyprland, papper, libl2hc-rs, openssh-mldsa87-p384, ... }:
 let
   #containers = import ./containers/containers.nix { pkgs = pkgs; config = config; stdenv = stdenv; };
   #cardano-node = removed - no longer needed
@@ -1200,6 +1200,9 @@ in
   };
 
   # fafnir: TPM-backed SSH agent + FIDO authenticator + age plugin.
+  services.openssh.package = openssh-mldsa87-p384.packages.${pkgs.stdenv.hostPlatform.system}.openssh;
+  programs.ssh.package = openssh-mldsa87-p384.packages.${pkgs.stdenv.hostPlatform.system}.openssh;
+
   services.fafnir = {
     enable       = true;
     approval     = "fprintd";
