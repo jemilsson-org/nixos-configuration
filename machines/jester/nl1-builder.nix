@@ -40,8 +40,8 @@ let
   address = "175.110.121.112"; # nl1 publicIp, decent-nixos-configuration inventory.nix
 
   # Shared ssh_config settings for both the store user (nix-ssh) and the
-  # eval user (nix-eval), which differ only in User and IdentityFile.
-  # socat TLS ProxyCommand, host key pinning, keepalive, multiplexing.
+  # eval user (nix-eval), which differ only in User, IdentityFile, and
+  # ControlMaster policy. socat TLS ProxyCommand, host key pinning, keepalive.
   commonHost = user: identity: ''
     HostKeyAlias ${alias}
     StrictHostKeyChecking yes
@@ -54,15 +54,11 @@ let
     # ServerAliveInterval 15 exchanges SSH keepalives every 15s and resets
     # socat's idle timer indefinitely. Application-level remote stalls are
     # bounded by retry-body.sh's output-silence watchdog.
-    ProxyCommand ${pkgs.socat}/bin/socat -T 900 - OPENSSL:${address}:443,snihost=${sni},commonname=${sni},verify=1,cafile=${config.security.pki.caBundle},keepalive,keepidle=60,keepintvl=20,keepcnt=3
+    ProxyCommand ${pkgs.socat}/bin/socat -b 65536 -T 900 - OPENSSL:${address}:443,snihost=${sni},commonname=${sni},verify=1,cafile=${config.security.pki.caBundle},keepalive,keepidle=60,keepintvl=20,keepcnt=3,nodelay
     ServerAliveInterval 15
     # A busy builder can stall past 30s, and one dropped connection fails every build queued on it.
     ServerAliveCountMax 6
     ConnectTimeout 30
-    # nix's ssh-ng runs its own master and handshakes with `echo started`; a
-    # shared mux socket misroutes that reply ("protocol mismatch, got
-    # 'started'") and the master's exit drops every session sharing it.
-    ControlMaster no
     User ${user}
   '';
 in
@@ -127,11 +123,18 @@ in
       # nix-ssh: store-only user, root-owned key, used by nix-daemon.
       Host ${alias}
         ${commonHost "nix-ssh" "${dir}/ssh_ed25519"}
+        # nix's ssh-ng runs its own master and handshakes with `echo started`; a
+        # shared mux socket misroutes that reply ("protocol mismatch, got
+        # 'started'") and the master's exit drops every session sharing it.
+        ControlMaster no
 
       # nix-eval: untrusted shell user for remote nix eval and cargo check.
-      # User-owned key.
+      # User-owned key; safe to multiplex interactive/eval commands.
       Host nl1-eval
         ${commonHost "nix-eval" "~/.ssh/nl1-builder-eval_ed25519"}
+        ControlMaster auto
+        ControlPersist 5m
+        ControlPath ~/.ssh/cm-%C
     '';
 
     programs.ssh.knownHosts.${alias} = {

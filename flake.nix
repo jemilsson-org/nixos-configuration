@@ -170,6 +170,10 @@
             knownHosts = builtins.attrNames c.programs.ssh.knownHosts;
           };
           m = (builtins.head (nl1 on));
+          sshParts = lib.splitString "Host nl1-eval" on.programs.ssh.extraConfig;
+          builderSsh = builtins.head sshParts;
+          evalSsh = builtins.elemAt sshParts 1;
+          sysctl = jester.config.boot.kernel.sysctl;
         in
         assert off.services.nl1-builder.keys == null;
         assert jester.config.services.nl1-builder.keys != null;
@@ -190,7 +194,8 @@
         assert builtins.elem "https://nix-cache.supertype.io?priority=45" (subs on);
         assert !(builtins.elem "https://nix-cache.supertype.io?priority=45" (subs off));
         assert builtins.elem dummyCache on.nix.settings.extra-trusted-public-keys;
-        assert lib.hasInfix "/bin/socat -T 900 - OPENSSL:" on.programs.ssh.extraConfig;
+        assert lib.hasInfix "/bin/socat -b 65536 -T 900 - OPENSSL:" on.programs.ssh.extraConfig;
+        assert lib.hasInfix ",nodelay" on.programs.ssh.extraConfig;
         assert lib.hasInfix "snihost=builder.decentgaming.io" on.programs.ssh.extraConfig;
         assert lib.hasInfix "commonname=builder.decentgaming.io" on.programs.ssh.extraConfig;
         assert lib.hasInfix "OPENSSL:175.110.121.112:443" on.programs.ssh.extraConfig;
@@ -199,9 +204,25 @@
         assert lib.hasInfix "ServerAliveInterval 15" on.programs.ssh.extraConfig;
         assert lib.hasInfix "ServerAliveCountMax 6" on.programs.ssh.extraConfig;
         assert lib.hasInfix "ConnectTimeout 30" on.programs.ssh.extraConfig;
+        assert builtins.length sshParts == 2;
+        assert lib.hasInfix "ControlMaster no" builderSsh;
+        assert !(lib.hasInfix "ControlMaster auto" builderSsh);
+        assert lib.hasInfix "ControlMaster auto" evalSsh;
+        assert lib.hasInfix "ControlPersist 5m" evalSsh;
+        assert lib.hasInfix "ControlPath ~/.ssh/cm-%C" evalSsh;
+        assert !(lib.hasInfix "ControlMaster no" evalSsh);
         assert !lib.hasInfix "-cert" on.programs.ssh.extraConfig;
         assert !lib.hasInfix "-key" on.programs.ssh.extraConfig;
         assert on.programs.ssh.knownHosts.nl1-builder.publicKey == dummyHost;
+        assert builtins.elem "tcp_bbr" jester.config.boot.kernelModules;
+        assert sysctl."net.ipv4.tcp_congestion_control" == "bbr";
+        assert sysctl."net.core.default_qdisc" == "fq";
+        assert sysctl."net.ipv4.tcp_slow_start_after_idle" == 0;
+        assert sysctl."net.ipv4.tcp_notsent_lowat" == 16384;
+        assert sysctl."net.core.rmem_max" == 16777216;
+        assert sysctl."net.core.wmem_max" == 16777216;
+        assert sysctl."net.ipv4.tcp_rmem" == "4096 131072 16777216";
+        assert sysctl."net.ipv4.tcp_wmem" == "4096 65536 16777216";
         pkgs.writeText "jester-nl1-builder-eval" (builtins.toJSON {
           off = hosts off;
           on = hosts on;

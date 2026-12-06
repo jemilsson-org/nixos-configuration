@@ -159,6 +159,16 @@ in
   boot.blacklistedKernelModules = [ "pn533_usb" "pn533" "xe" ];
 
   boot.kernel.sysctl."net.ipv4.tcp_mtu_probing" = 1;
+  # WAN TCP transport tuning (BBR + FQ + 16 MiB buffers + low-latency pacing)
+  # for sustained remote-builder / TLS tunnel throughput over ~25 ms RTT.
+  boot.kernel.sysctl."net.core.default_qdisc" = "fq";
+  boot.kernel.sysctl."net.ipv4.tcp_congestion_control" = "bbr";
+  boot.kernel.sysctl."net.ipv4.tcp_slow_start_after_idle" = 0;
+  boot.kernel.sysctl."net.ipv4.tcp_notsent_lowat" = 16384;
+  boot.kernel.sysctl."net.core.rmem_max" = 16777216;
+  boot.kernel.sysctl."net.core.wmem_max" = 16777216;
+  boot.kernel.sysctl."net.ipv4.tcp_rmem" = "4096 131072 16777216";
+  boot.kernel.sysctl."net.ipv4.tcp_wmem" = "4096 65536 16777216";
 
   # Hyprland crashes on this machine are GPU context resets: the GPU driver
   # resets the Iris Xe GPU, glGetGraphicsResetStatus() then returns
@@ -484,7 +494,7 @@ in
 
   boot = {
     extraModulePackages = with config.boot.kernelPackages; [ acpi_call ];
-    kernelModules = [ "acpi_call" "uhid" ];
+    kernelModules = [ "acpi_call" "uhid" "tcp_bbr" ];
     # The AX211 BT controller autosuspends after ~2s idle; waking it stacks
     # on top of the MX Anywhere 3S's own sleep-reconnect latency and can eat
     # the first click after idle. Keep the controller awake (small idle-power
