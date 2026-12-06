@@ -162,7 +162,6 @@
           hosts = c: map (m: m.hostName) c.nix.buildMachines;
           sort = builtins.sort builtins.lessThan;
           nl1 = c: builtins.filter (m: m.hostName == "nl1-builder") c.nix.buildMachines;
-          heavy = c: builtins.filter (m: m.hostName == "nl1-builder-heavy") c.nix.buildMachines;
           subs = c: c.nix.settings.substituters ++ (c.nix.settings.extra-substituters or [ ]);
           visible = c: {
             inherit (c.nix) distributedBuilds buildMachines extraOptions;
@@ -171,7 +170,6 @@
             knownHosts = builtins.attrNames c.programs.ssh.knownHosts;
           };
           m = (builtins.head (nl1 on));
-          h = (builtins.head (heavy on));
         in
         assert off.services.nl1-builder.keys == null;
         assert jester.config.services.nl1-builder.keys != null;
@@ -182,21 +180,12 @@
         assert on.nix.settings.builders-use-substitutes;
         assert on.nix.settings.fallback;
         assert builtins.length (nl1 on) == 1;
-        assert builtins.length (heavy on) == 1;
-        assert hosts jester.config == [ "nl1-builder" "nl1-builder-heavy" ];
+        assert hosts jester.config == [ "nl1-builder" ];
         assert m.protocol == "ssh-ng";
         assert m.systems == [ "x86_64-linux" ];
         assert m.maxJobs == 16 && m.speedFactor == 20;
-        assert m.supportedFeatures == [ "big-parallel" "benchmark" "ca-derivations" ];
-        assert !(builtins.elem "heavy-mem" m.supportedFeatures);
-        # Heavy lane: 2 jobs, heavy-mem only. The mandatory feature keeps
-        # untagged derivations off these slots.
-        assert h.protocol == "ssh-ng";
-        assert h.systems == [ "x86_64-linux" ];
-        assert h.maxJobs == 2 && h.speedFactor == 20;
-        assert h.supportedFeatures == [ "heavy-mem" "ca-derivations" ];
-        assert h.mandatoryFeatures == [ "heavy-mem" ];
-        assert sort (hosts on) == sort (hosts off ++ [ "nl1-builder" "nl1-builder-heavy" ]);
+        assert m.supportedFeatures == [ "big-parallel" "benchmark" "ca-derivations" "heavy-mem" ];
+        assert sort (hosts on) == sort (hosts off ++ [ "nl1-builder" ]);
         assert !(builtins.elem "ssh-ng://nl1-builder" (subs on));
         assert builtins.elem "https://nix-cache.supertype.io?priority=45" (subs on);
         assert !(builtins.elem "https://nix-cache.supertype.io?priority=45" (subs off));

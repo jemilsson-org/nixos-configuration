@@ -1211,8 +1211,7 @@ in
   services.fafnir = {
     enable       = true;
     approval     = "fprintd";
-    enableRsa    = true;
-    rsaBits      = 2048;
+    enableRsa    = false;
     autoLockIdleSecs = 28800;
     powerledPath = "/sys/class/leds/tpacpi::power";
     # YubiKey OpenPGP keys are now reached via fafnir-openpgp's own
@@ -1220,6 +1219,10 @@ in
     # forwards to it, so SSH_AUTH_SOCK on the TPM agent gets both
     # the TPM identity and the card auth key.
     agentSockPaths = [ "$XDG_RUNTIME_DIR/fafnir/openpgp-ssh.sock" ];
+    # Temporary migration list: keep legacy deterministic TPM ecdsa-p256 and
+    # mainline OpenSSH mldsa44-ed25519 fallback active alongside mldsa87-p384
+    # and ecdsa-p384 until all hosts and GitHub finish migrating.
+    sshIdentities = [ "mldsa87-p384" "mldsa44-ed25519" "ecdsa-p384" "ecdsa-p256" ];
     # TPM-resident sign-only key for the nl1-builder nix-ssh user.
     extraSshIdentities = [ "nix-ssh" ];
     # Unattended only for nix-ssh (remote builds must not prompt).

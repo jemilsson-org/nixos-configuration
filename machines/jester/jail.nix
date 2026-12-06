@@ -921,7 +921,11 @@ let
       done
 
       # Landlock arguments for landrun (inside bwrap).
-      LANDLOCK_ARGS=(--rox /nix/store --ro /bin --ro /usr/bin --rw "$HOME" --rw "$PWD" --rw /tmp --rw /dev --ro /etc --ro /proc)
+      # landrun 0.1.15 defaults to strict ABI v9 while Linux 6.18 implements
+      # ABI v7; guard fail-closed on the active LSM list, then pass
+      # --best-effort so every ABI v7 FS/Net/Scope rule is still enforced.
+      grep -qw landlock /sys/kernel/security/lsm || die "Landlock LSM is not active in kernel"
+      LANDLOCK_ARGS=(--best-effort --rox /nix/store --ro /bin --ro /usr/bin --rw "$HOME" --rw "$PWD" --rw /tmp --rw /dev --ro /etc --ro /proc)
       ipre='^([0-9a-fA-F.:]+)(/[0-9]+)?:([0-9]+)/(tcp|udp)$'
       domre='^([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*)(:[0-9]+)?$'
       if [[ "$policy" == internet ]]; then
@@ -1039,7 +1043,7 @@ let
                      --die-with-parent --new-session)
         while IFS= read -r p; do proxy_bwrap+=(--ro-bind "$p" "$p"); done < <(
           nix-store -qR "''${proxy_closure[@]}")
-        proxy_land=(--ro "$pdir" --ro /etc --rox /nix/store
+        proxy_land=(--best-effort --ro "$pdir" --ro /etc --rox /nix/store
                     --bind-tcp "$proxy_port" --connect-tcp 80 --connect-tcp 443)
         exec 4<"${seccompBpf}"
         "$jnet" exec "$runid" -- "${pkgs.util-linux}/bin/setpriv" --inh-caps -all --ambient-caps -all -- \

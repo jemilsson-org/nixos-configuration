@@ -31,6 +31,9 @@ let
 
   waybar-session-wrapper = pkgs.writeShellScriptBin "waybar-session-wrapper" ''
     set -euo pipefail
+    # NixOS injects a minimal PATH into systemd.user.services.waybar overrides.conf,
+    # hiding /run/current-system/sw/bin (niri-minimap, freebuds-waybar, niri, pavucontrol).
+    export PATH="/run/wrappers/bin:/etc/profiles/per-user/''${USER:-jonas}/bin:/run/current-system/sw/bin''${PATH:+:$PATH}"
     waybar_bin="''${WAYBAR_BIN:-${pkgs.waybar}/bin/waybar}"
     niri_cfg="''${XDG_CONFIG_HOME:-$HOME/.config}/waybar/config-niri.jsonc"
 

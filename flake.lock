@@ -1083,10 +1083,10 @@
         ]
       },
       "locked": {
-        "lastModified": 1796398509,
-        "narHash": "sha256-7pVKzhwzADfBRIyB3gIWSbRJzKTB33ZbioHUrnCy56A=",
+        "lastModified": 1796514360,
+        "narHash": "sha256-AcCv9JSvfVLvONXo+fU4W51ufUr2XY1xJ2tiHpvpcxQ=",
         "ref": "feat/agent-seats",
-        "rev": "024c8b32c170bbbf370e7358040d51698fe6b7ce",
+        "rev": "0318fcb92bbfb09c1e56d19b8afdcd211607e6f1",
         "shallow": true,
         "type": "git",
         "url": "file:///home/jonas/workspace/niri"
@@ -1634,11 +1634,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796479421,
-        "narHash": "sha256-sW/OgCpYuADKEGsbj46Cttro+WezIsRiJv4se6LHWVc=",
+        "lastModified": 1796560653,
+        "narHash": "sha256-I5rAChkyCYlpxxBQDhN/oxGUahQwXE+zC87kx6ViSlI=",
         "ref": "refs/heads/master",
-        "rev": "987b4cd06277cd62457788926cf7a669d68a763b",
-        "revCount": 102,
+        "rev": "220cb74751d213c5656f6ae63c00669d57c7866d",
+        "revCount": 104,
         "type": "git",
         "url": "ssh://git@github.com/jemilsson/syna"
       },
