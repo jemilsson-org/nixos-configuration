@@ -90,6 +90,7 @@ in
         "pasystray" = {
           enable = true;
           description = "Pulse audio systray";
+          after = [ "graphical-session.target" ];
           wantedBy = [ "graphical-session.target" ];
           partOf = [ "graphical-session.target" ];
           serviceConfig.ExecStart = "${pkgs.pasystray}/bin/pasystray";
@@ -97,6 +98,14 @@ in
       };
     };
   };
+
+  # pasystray is managed by systemd.user.services.pasystray above; mask its
+  # XDG autostart desktop file so compositors that pull in
+  # xdg-desktop-autostart.target (like Niri) do not launch a second instance.
+  environment.etc."xdg/autostart/pasystray.desktop".text = ''
+    [Desktop Entry]
+    Hidden=true
+  '';
 
 
   environment.systemPackages = with pkgs; [

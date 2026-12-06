@@ -485,6 +485,8 @@
         assert builtins.elem "niri.service" cfg.systemd.user.services.fafnir.wantedBy;
         assert builtins.elem "hyprland-session.target" cfg.systemd.user.services.fafnir-passkey.wantedBy;
         assert builtins.elem "niri.service" cfg.systemd.user.services.fafnir-passkey.wantedBy;
+        assert builtins.elem "graphical-session.target" cfg.systemd.user.services.pasystray.after;
+        assert lib.hasInfix "Hidden=true" cfg.environment.etc."xdg/autostart/pasystray.desktop".text;
         pkgs.runCommand "jester-niri-session-test"
           { nativeBuildInputs = [ pkgs.bash pkgs.shellcheck (pkgs.python3.withPackages (ps: [ ps.pycairo ])) ]; } ''
           set -euo pipefail
