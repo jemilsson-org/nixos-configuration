@@ -705,10 +705,6 @@ PYEOF
 #!${pkgs.bash}/bin/bash
 echo "setup" >> "$evlog"
 EOF
-          cat > "$fakebin/mock-tuner" <<EOF
-#!${pkgs.bash}/bin/bash
-echo "tuner" >> "$evlog"
-EOF
           cat > "$fakebin/mock-udevadm" <<'EOF'
 #!${pkgs.bash}/bin/bash
 echo "UDEV  [1.0] change   /devices/pci0/drm/card0 (drm)"
@@ -734,14 +730,13 @@ try:
         "NIRI_BIN": f"{fakebin}/mock-niri-ev",
         "UDEVADM_BIN": f"{fakebin}/mock-udevadm",
         "NIRI_MONITOR_SETUP_BIN": f"{fakebin}/mock-setup",
-        "FONT_DPI_TUNER_BIN": f"{fakebin}/mock-tuner",
         "DEBOUNCE_SECS": "0.2",
     })
     subprocess.run([events_bin], env=env, timeout=10, check=False)
 finally:
     srv.close()
 lines = open(evlog).read().splitlines()
-assert lines == ["setup", "tuner"], f"expected single debounced run, got {lines}"
+assert lines == ["setup"], f"expected single debounced run, got {lines}"
 PYEOF
 
           # niri-minimap: unit-test state machine, scene geometry, viewport math, and Cairo rendering

@@ -27,11 +27,6 @@ while [ -S "$SOCKET" ]; do
                 sleep 2
                 while read -r -t 0.05 line; do :; done
                 hypr-monitor-setup
-                # Font sizes depend on the PPI of the connected panels, so
-                # recompute them whenever the set of monitors changes. Not
-                # repo-managed yet: skip if the live script is absent.
-                tuner="$HOME/.config/hypr/font-dpi-tuner.py"
-                [ -x "$tuner" ] && "$tuner"
                 ;;
         esac
     done

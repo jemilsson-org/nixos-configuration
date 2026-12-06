@@ -59,13 +59,11 @@ let
     bashOptions = [ ];
     text = ''
       # Listen for DRM monitor hotplug events under Niri and reconfigure.
-      # Mirrors hypr-monitor-events: debounces MST enumeration bursts and
-      # re-runs font-dpi-tuner when connected displays change.
+      # Mirrors hypr-monitor-events: debounces MST enumeration bursts.
       niri_bin="''${NIRI_BIN:-${config.programs.niri.package}/bin/niri}"
       setup_bin="''${NIRI_MONITOR_SETUP_BIN:-${niri-monitor-setup}/bin/niri-monitor-setup}"
       udevadm_bin="''${UDEVADM_BIN:-udevadm}"
       debounce="''${DEBOUNCE_SECS:-2}"
-      tuner="''${FONT_DPI_TUNER_BIN:-$HOME/.config/hypr/font-dpi-tuner.py}"
 
       for _ in $(seq 1 10); do
         [ -n "''${NIRI_SOCKET:-}" ] && [ -S "$NIRI_SOCKET" ] && break
@@ -94,7 +92,6 @@ let
               sleep "$debounce"
               while read -r -t 0.05 _; do :; done
               "$setup_bin" || true
-              [ -x "$tuner" ] && "$tuner" || true
               ;;
           esac
         done < <("$udevadm_bin" monitor --udev --subsystem-match=drm)
