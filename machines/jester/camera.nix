@@ -17,7 +17,9 @@ let
   # Root cause verified against src/ipa/simple/algorithms/{awb,adjust,blc}.cpp.
   libcamera-patched = pkgs.libcamera.overrideAttrs (old: {
     patches = (old.patches or []) ++ [
-      ./libcamera-agc-step-size.patch
+      # Note: libcamera 0.8.0 replaced the old fixed-10% simple AGC with
+      # AgcMeanLuminance (using CameraSensorHelperOv2740) for OV2740 and
+      # proportional AgcMSV for OV9234, superseding libcamera-agc-step-size.patch.
       ./libcamera-contrast-default.patch
       # 10-bit mono (Y10 / Y10P) input for the soft ISP: the OV9234 IR
       # sensor only produces Y10_1X10, which debayer_cpu rejected
@@ -29,7 +31,7 @@ let
     # matrix, see ov2740-tuning.yaml) instead of the CCM-less uncalibrated
     # fallback. Note: the soft-ISP Ccm costs extra CPU per frame.
     postInstall = (old.postInstall or "") + ''
-      cp ${./ov2740-tuning.yaml} $out/share/libcamera/ipa/simple/ov2740.yaml
+      cp ${./ov2740-tuning.yaml} $out/share/libcamera/ipa/softisp/ov2740.yaml
     '';
   });
 
@@ -38,7 +40,7 @@ let
   webcamCalibrate = pkgs.callPackage ./webcam-calibrate.nix { };
 in
 {
-  # Use the stable nixos-26.05 default kernel (xe is blacklisted in
+  # Use the stable nixos-26.11 default kernel (xe is blacklisted in
   # configuration.nix in favour of i915, so unstable.linuxPackages_latest
   # is no longer needed and increases out-of-tree module breakage risk).
 

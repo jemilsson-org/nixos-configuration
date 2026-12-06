@@ -1,9 +1,10 @@
 --- a/src/libcamera/software_isp/debayer_cpu.cpp
 +++ b/src/libcamera/software_isp/debayer_cpu.cpp
-@@ -289,6 +289,52 @@
+@@ -424,6 +424,52 @@
+ 	}
  }
  
- /*
++/*
 + * 10-bit mono (Y10 / Y10P) is not Bayer data: there is nothing to
 + * interpolate, so each line is a straight copy to 8-bit grey. The
 + * unpacked variant drops the 2 least-significant bits; the CSI-2 packed
@@ -49,13 +50,12 @@
 +	}
 +}
 +
-+/*
+ /*
   * Setup the Debayer object according to the passed in parameters.
   * Return 0 on success, a negative errno value on failure
-  * (unsupported parameters).
-@@ -298,6 +344,28 @@
- 	BayerFormat bayerFormat =
- 		BayerFormat::fromPixelFormat(inputFormat);
+@@ -440,6 +486,28 @@
+ 						   formats::XBGR8888,
+ 						   formats::ABGR8888 };
  
 +	if (bayerFormat.order == BayerFormat::MONO &&
 +	    bayerFormat.bitDepth == 10) {
@@ -82,20 +82,7 @@
  	if ((bayerFormat.bitDepth == 8 || bayerFormat.bitDepth == 10 || bayerFormat.bitDepth == 12) &&
  	    bayerFormat.packing == BayerFormat::Packing::None &&
  	    isStandardBayerOrder(bayerFormat.order)) {
-@@ -346,6 +414,12 @@
- 		return 0;
- 	}
- 
-+	/* 8-bit grey, the only output for mono input */
-+	if (outputFormat == formats::R8) {
-+		config.bpp = 8;
-+		return 0;
-+	}
-+
- 	LOG(Debayer, Info)
- 		<< "Unsupported output format " << outputFormat.toString();
- 	return -EINVAL;
-@@ -401,6 +475,28 @@
+@@ -525,6 +593,28 @@
  		return -EINVAL;
  	};
  
@@ -126,10 +113,10 @@
  	case formats::ARGB8888:
 --- a/src/libcamera/software_isp/debayer_cpu.h
 +++ b/src/libcamera/software_isp/debayer_cpu.h
-@@ -98,6 +98,12 @@
- 	void debayer10P_GBGB_BGR888(uint8_t *dst, const uint8_t *src[]);
+@@ -120,6 +120,12 @@
+ 	void debayer12P_GBGB_BGR888(uint8_t *dst, const uint8_t *src[]);
  	template<bool addAlphaByte, bool ccmEnabled>
- 	void debayer10P_RGRG_BGR888(uint8_t *dst, const uint8_t *src[]);
+ 	void debayer12P_RGRG_BGR888(uint8_t *dst, const uint8_t *src[]);
 +	/* unpacked 10-bit raw mono format */
 +	template<bool addAlphaByte, bool ccmEnabled>
 +	void debayer10_MONO_R8(uint8_t *dst, const uint8_t *src[]);
@@ -138,10 +125,10 @@
 +	void debayer10P_MONO_R8(uint8_t *dst, const uint8_t *src[]);
  
  	static int getInputConfig(PixelFormat inputFormat, DebayerInputConfig &config);
- 	static int getOutputConfig(PixelFormat outputFormat, DebayerOutputConfig &config);
+ 	int setupStandardBayerOrder(BayerFormat::Order order);
 --- a/src/libcamera/software_isp/swstats_cpu.cpp
 +++ b/src/libcamera/software_isp/swstats_cpu.cpp
-@@ -399,6 +399,34 @@
+@@ -491,6 +491,36 @@
  	BayerFormat bayerFormat =
  		BayerFormat::fromPixelFormat(inputCfg.pixelFormat);
  
@@ -163,12 +150,14 @@
 +		if (bayerFormat.packing == BayerFormat::Packing::None) {
 +			patternSize_.width = 2;
 +			stats0_ = &SwStatsCpu::statsBGGR10Line0;
++			sumShift_ = 2;
 +			return 0;
 +		}
 +
 +		if (bayerFormat.packing == BayerFormat::Packing::CSI2) {
 +			patternSize_.width = 4; /* 5 bytes per *4* pixels */
 +			stats0_ = &SwStatsCpu::statsBGGR10PLine0;
++			sumShift_ = 0;
 +			return 0;
 +		}
 +	}

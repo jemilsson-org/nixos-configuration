@@ -26,21 +26,20 @@ let
 
     hardeningDisable = [ "pic" ];
     nativeBuildInputs = kernel.moduleBuildDependencies;
+    makeFlags = config.boot.kernelPackages.kernelModuleMakeFlags ++ [
+      "-C"
+      "${kernel.dev}/lib/modules/${kernel.modDirVersion}/build"
+      "INSTALL_MOD_PATH=${placeholder "out"}"
+      "INSTALL_MOD_DIR=updates/net/bluetooth"
+    ];
 
-    buildPhase = ''
-      runHook preBuild
+    preBuild = ''
       sed -i '/rfcomm\|bnep\|cmtp\|hidp\|6lowpan/d' net/bluetooth/Makefile
-      make -C ${kernel.dev}/lib/modules/${kernel.modDirVersion}/build \
-        M="$PWD/net/bluetooth" modules
-      runHook postBuild
+      makeFlagsArray+=("M=$PWD/net/bluetooth")
     '';
 
-    installPhase = ''
-      runHook preInstall
-      install -Dm444 net/bluetooth/bluetooth.ko \
-        "$out/lib/modules/${kernel.modDirVersion}/updates/net/bluetooth/bluetooth.ko"
-      runHook postInstall
-    '';
+    buildTargets = [ "modules" ];
+    installTargets = [ "modules_install" ];
 
     meta = {
       description = "bluetooth.ko with Huawei Hiecho L2CAP echo responder (shadows in-tree module)";

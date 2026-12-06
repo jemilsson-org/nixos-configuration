@@ -189,10 +189,10 @@ in
       };
     };
     journald = {
-      extraConfig = ''
-        MaxFileSec=1year
-        SystemMaxUse=500M
-      '';
+      settings.Journal = {
+        MaxFileSec = "1year";
+        SystemMaxUse = lib.mkDefault "500M";
+      };
     };
 
   };

@@ -12,7 +12,7 @@
       # startup time. Human shells are unaffected.
       enableGlobalCompInit = false;
       # Empty out the module's default promptInit ("prompt suse"): it runs
-      # after interactiveShellInit and would otherwise stomp the powerlevel9k
+      # after interactiveShellInit and would otherwise stomp the powerlevel10k
       # PROMPT set below on every login.
       promptInit = "";
       interactiveShellInit = ''
@@ -21,7 +21,7 @@
           compinit
           source ${pkgs.zsh-autosuggestions}/share/zsh-autosuggestions/zsh-autosuggestions.zsh
           source ${pkgs.zsh-syntax-highlighting}/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
-          source ${pkgs.zsh-powerlevel9k}/share/zsh-powerlevel9k/powerlevel9k.zsh-theme
+          source ${pkgs.zsh-powerlevel10k}/share/zsh-powerlevel10k/powerlevel10k.zsh-theme
         fi
       '';
     };

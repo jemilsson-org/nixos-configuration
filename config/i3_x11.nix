@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, hyprland ? null, ... }:
 let
 
 in
@@ -6,10 +6,24 @@ in
   #sound.mediaKeys.enable = true;
 
 
+  nix.settings = lib.mkIf (hyprland != null) {
+    substituters = lib.mkAfter [
+      "https://hyprland.cachix.org"
+    ];
+    trusted-public-keys = lib.mkAfter [
+      "hyprland.cachix.org-1:a7pgxzMz7+chwVL3/pzj6jIBMioiJM7ypFP8PwtkuGc="
+    ];
+  };
+
   services = {
     greetd = {
       enable = true;
       restart = true;
+    };
+
+    displayManager.regreet = {
+      enable = true;
+      #settings = ./regreet.toml;
     };
 
     hypridle.enable = true;
@@ -30,10 +44,6 @@ in
   };
 
   programs = {
-    regreet = {
-      enable = true;
-      #settings = ./regreet.toml;
-    };
     xwayland.enable = true;
 
     hyprland = {
@@ -41,7 +51,9 @@ in
       xwayland = {
         enable = true;
       };
-      package = pkgs.unstable.hyprland;
+    } // lib.optionalAttrs (hyprland != null) {
+      package = hyprland.packages.${pkgs.stdenv.hostPlatform.system}.hyprland;
+      portalPackage = hyprland.packages.${pkgs.stdenv.hostPlatform.system}.xdg-desktop-portal-hyprland;
     };
 
     nm-applet = {
@@ -66,7 +78,6 @@ in
 
   systemd = {
     user = {
-
       services = {
         "waybar" = {
           overrideStrategy = "asDropin";
@@ -101,19 +112,6 @@ in
     mako
 
     xdg-desktop-portal
-  ];
-
-
-  nixpkgs.overlays = [
-    (self: super: {
-      waybar = super.waybar.overrideAttrs (oldAttrs: {
-        # Hyprland 0.56 runs a Lua config and its IPC rejects legacy "dispatch workspace N",
-        # so clicking a workspace in hyprland/workspaces did nothing. The patch sends
-        # hl.dsp.* Lua dispatches instead. Drop when upstream Waybar supports Lua dispatch.
-        patches = (oldAttrs.patches or [ ]) ++ [ ./patches/waybar-hyprland-lua-dispatch.patch ];
-        mesonFlags = oldAttrs.mesonFlags ++ [ "-Dexperimental=true" ];
-      });
-    })
   ];
 
 

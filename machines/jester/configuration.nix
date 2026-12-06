@@ -1,4 +1,4 @@
-{ config, lib, pkgs, stdenv, hyprland, papper, libl2hc-rs, openssh-mldsa87-p384, ... }:
+{ config, lib, pkgs, stdenv, papper, libl2hc-rs, openssh-mldsa87-p384, ... }:
 let
   #containers = import ./containers/containers.nix { pkgs = pkgs; config = config; stdenv = stdenv; };
   #cardano-node = removed - no longer needed
@@ -92,6 +92,9 @@ in
     ssh = {
       enable = true;
       level = "fail";
+      # Keep existing P-256 hardware keys (YubiKey PIV, s3c49, fafnir) accepted
+      # until rotated to P-384 / ssh-mldsa87-p384.
+      policy.keyPolicy.classical.minEccBits = 256;
       userKeys = import ../../config/syna/keys.nix;
     };
   };
@@ -163,12 +166,12 @@ in
   # recovery). The kernel-side reset reason (guilty engine / error code) is
   # what we actually need, but base.nix caps journald at 500M which only
   # retains ~1 day, so the reset message rotates out before it can be read.
-  # mkAfter ensures this SystemMaxUse wins over base.nix's (last key wins in
-  # journald.conf). Bump retention so the next reset's signature is captured.
-  services.journald.extraConfig = lib.mkAfter ''
-    SystemMaxUse=4G
-    MaxRetentionSec=2week
-  '';
+  # base.nix sets SystemMaxUse with mkDefault 500M, so jester overrides it here.
+  # Bump retention so the next reset's signature is captured.
+  services.journald.settings.Journal = {
+    SystemMaxUse = "4G";
+    MaxRetentionSec = "2week";
+  };
 
   # Disk-full guard (2026-09-30): jester booted with root at 636G/830G used,
   # 77%, after a slow fill outran base.nix's daily GC/optimise schedule and
@@ -556,11 +559,13 @@ in
       sha256 = "18rvcnhxjja81xjcm5yx2321ggh3zyyb62n55iqyxc7qnngc6lk9";
     };
     # btctl-noninteractive: merged upstream in 5.87.
+    # fix-uuid-discovery-segfault: backported to 5.87 in nixpkgs 26.11, merged in 5.88.
     # lreadline: hunks fail on >= 5.87's Makefile.tools; NIX_LDFLAGS below
     # replaces it (with --as-needed the extra linkage is free).
     patches = builtins.filter (
       p:
       !(pkgs.lib.hasInfix "btctl-noninteractive" (baseNameOf p))
+      && !(pkgs.lib.hasInfix "fix-uuid-discovery-segfault" (baseNameOf p))
       && !(pkgs.lib.hasInfix "lreadline" (baseNameOf p))
     ) (old.patches or [ ]);
     NIX_LDFLAGS = (old.NIX_LDFLAGS or "") + " -lreadline";
@@ -1290,9 +1295,9 @@ in
   # Raise per-user systemd default LimitNOFILE so transient units (e.g.
   # `systemd-run --user -p LimitNOFILE=...`) can be granted >524288 fds.
   # Required by magicblock-validator (RocksDB) for ER integration tests.
-  systemd.user.extraConfig = ''
-    DefaultLimitNOFILE=2097152
-  '';
+  systemd.user.settings.Manager = {
+    DefaultLimitNOFILE = 2097152;
+  };
 
   # The module defaults to graphical-session.target, but WAYLAND_DISPLAY
   # is only imported into systemd's environment by the Hyprland exec-once
@@ -1376,21 +1381,6 @@ in
   # Trailing '?' marks it optional so early-boot builds before the first
   # NetworkManager event never fail.
   nix.settings.extra-sandbox-paths = [ "/etc/gai.conf?" ];
-  nix.settings.substituters = lib.mkAfter [
-    # Prebuilt upstream Hyprland (jester runs the hyprwm/Hyprland flake build).
-    "https://hyprland.cachix.org"
-  ];
-
-  nix.settings.trusted-public-keys = lib.mkAfter [
-    "hyprland.cachix.org-1:a7pgxzMz7+chwVL3/pzj6jIBMioiJM7ypFP8PwtkuGc="
-  ];
-
-  # Run the compositor (and matching xdg portal) from the upstream Hyprland
-  # flake instead of nixpkgs-unstable. mkForce overrides the package set in the
-  # shared config/i3_x11.nix module; programs.hyprland adds it (and matching
-  # hyprctl) to environment.systemPackages cleanly without collisions.
-  programs.hyprland.package = lib.mkForce hyprland.packages.${pkgs.system}.hyprland;
-  programs.hyprland.portalPackage = lib.mkForce hyprland.packages.${pkgs.system}.xdg-desktop-portal-hyprland;
 
   # nl1 build server (nl1-builder.nix): nl1-vm4 behind nl1:443 (TLS SNI routing, SSH key auth).
   services.nl1-builder.keys = {

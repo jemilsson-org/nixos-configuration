@@ -211,7 +211,6 @@ in
     logitech = {
       wireless = {
         enable = true;
-        enableGraphical = true;
       };
     };
 
@@ -331,7 +330,6 @@ in
     synapse
     feh
     (freerdp.override { pcsclite = pcsclite; libpulseaudio = libpulseaudio; })
-    rdesktop
     appimage-run
 
     #Ricing packages moved to appearance.nix
@@ -350,7 +348,6 @@ in
     #adobe-reader
 
     #Communication
-    pidgin
     unstable.signal-desktop      # provides .desktop entry, icons, mime; bin/signal-desktop
     signalSandboxed     # shadowed by this bwrap wrapper (lib.hiPrio) — same
                         # V4L2/PipeWire treatment as chromiumSandboxed.
@@ -420,7 +417,7 @@ in
     android-file-transfer
     go-mtpfs
 
-    sweethome3d.application
+    sweethome3d
 
     #Terminal system tools
     lm_sensors
@@ -511,6 +508,7 @@ in
     '';*/
 
   programs = {
+    solaar.enable = true;
     nix-ld = {
       enable = true;
       libraries = with pkgs; [
@@ -599,7 +597,6 @@ in
       #enableAdobeFlash = true;
       #enablePepperPDF = true;
       enableWideVine = true; #Still broken
-      pulseSupport = true;
       #enableVaapi = true;
     };
     firefox = {
@@ -642,9 +639,7 @@ in
       nssmdns4 = true;
       nssmdns6 = true;
       enable = true;
-      publish = {
-        enable = false;
-      };
+      settings.publish.disable-publishing = true;
     };
 
     #dbus.packages = [ pkgs.hsphfpd ];

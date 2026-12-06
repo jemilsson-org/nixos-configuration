@@ -6,7 +6,7 @@
 # IR sensor silently missing from the media graph; check
 # `modinfo -n ipu_bridge` points at updates/. Upgrade path: upstream the
 # entry, then delete this package.
-{ lib, stdenv, kernel }:
+{ lib, stdenv, kernel, kernelModuleMakeFlags }:
 
 stdenv.mkDerivation {
   pname = "ipu-bridge-ov9234";
@@ -18,22 +18,21 @@ stdenv.mkDerivation {
 
   hardeningDisable = [ "pic" ];
   nativeBuildInputs = kernel.moduleBuildDependencies;
+  makeFlags = kernelModuleMakeFlags ++ [
+    "-C"
+    "${kernel.dev}/lib/modules/${kernel.modDirVersion}/build"
+    "INSTALL_MOD_PATH=${placeholder "out"}"
+    "INSTALL_MOD_DIR=updates"
+  ];
 
-  buildPhase = ''
-    runHook preBuild
+  preBuild = ''
     cd drivers/media/pci/intel
     echo 'obj-m := ipu-bridge.o' > Makefile
-    make -C ${kernel.dev}/lib/modules/${kernel.modDirVersion}/build \
-      M=$PWD modules
-    runHook postBuild
+    makeFlagsArray+=("M=$PWD")
   '';
 
-  installPhase = ''
-    runHook preInstall
-    install -Dm444 ipu-bridge.ko \
-      $out/lib/modules/${kernel.modDirVersion}/updates/ipu-bridge.ko
-    runHook postInstall
-  '';
+  buildTargets = [ "modules" ];
+  installTargets = [ "modules_install" ];
 
   meta = {
     description = "ipu-bridge with OVTI9234 sensor entry (shadows in-tree module)";

@@ -34,16 +34,19 @@ FLOAT_W = 28.0             # Width of a floating window chip
 FLOAT_GAP = 4.0
 
 
-def col_letter(col_idx: int) -> str:
-    """Convert 1-based Niri column index to spreadsheet-style letters (1->A, 26->Z, 27->AA)."""
-    if col_idx < 1:
+def strip_letter(strip_idx: int) -> str:
+    """Convert 1-based Niri strip/workspace index to spreadsheet-style letters (1->A, 26->Z, 27->AA)."""
+    if strip_idx < 1:
         return ""
     chars = []
-    n = col_idx
+    n = strip_idx
     while n > 0:
         n, rem = divmod(n - 1, 26)
         chars.append(chr(ord("A") + rem))
     return "".join(reversed(chars))
+
+
+col_letter = strip_letter
 
 
 APP_ALIASES = {
@@ -107,6 +110,9 @@ class RowScene:
     y: float
     h: float
     strip_x: float
+    strip_letter: str = "A"
+    screen_count: int = 1
+    active_screen: int = 1
     tiles: List[TileRect] = field(default_factory=list)
     viewport: Optional[Tuple[float, float, float, float]] = None
 
@@ -343,18 +349,26 @@ def compute_scene(state: MinimapState) -> Optional[MinimapScene]:
         is_active = (ws["id"] == active_ws["id"])
         ws_idx = ws.get("idx", r_idx + 1)
 
-        # Determine active column letter for this workspace badge (e.g. 1A, 1E)
+        # Designate strips by letter (A, B, C...) and screens along each strip by 1-based page number.
+        letter = strip_letter(ws_idx) or str(ws_idx)
+        page_w = max(out_w - 2.0, 1.0)
+        col_screens: Dict[int, int] = {}
+        for col_i, col_w_px, _ in ordered_cols:
+            col_center_x = col_origins_px.get(col_i, 0.0) + col_w_px * 0.5
+            col_screens[col_i] = int((col_center_x + 1.0) // page_w) + 1
+        screen_count = max(col_screens.values(), default=1)
+
         ws_active_win_id = (
             state.focused_window_id
             if is_active and state.focused_window_id is not None
             else ws.get("active_window_id")
         )
-        badge_letter = ""
+        active_screen = 1
         for col_i, _, col_wins in ordered_cols:
             if any(w["id"] == ws_active_win_id for w in col_wins):
-                badge_letter = col_letter(col_i)
+                active_screen = col_screens[col_i]
                 break
-        badge_str = f"{ws_idx}{badge_letter}"
+        badge_str = f"{letter}{active_screen}" if ordered_cols else letter
 
         row = RowScene(
             ws_id=ws["id"],
@@ -366,6 +380,9 @@ def compute_scene(state: MinimapState) -> Optional[MinimapScene]:
             y=row_y,
             h=ROW_H,
             strip_x=strip_x0,
+            strip_letter=letter,
+            screen_count=screen_count,
+            active_screen=active_screen,
         )
 
         # Map each column's minimap x-coordinate so viewport calculation matches gaps
@@ -375,7 +392,7 @@ def compute_scene(state: MinimapState) -> Optional[MinimapScene]:
         for col_i, col_w_px, col_wins in ordered_cols:
             mm_w = max(12.0, (col_w_px / out_w) * unit_w)
             col_x_map[col_i] = (cur_x, col_w_px)
-            letter = col_letter(col_i)
+            screen_label = str(col_screens[col_i])
 
             n_stack = len(col_wins)
             total_tile_h = sum(
@@ -396,7 +413,7 @@ def compute_scene(state: MinimapState) -> Optional[MinimapScene]:
                     label=short_app_label(w.get("app_id"), w.get("title")),
                     focused=(w["id"] == state.focused_window_id),
                     urgent=bool(w.get("is_urgent")),
-                    coord=letter,
+                    coord=screen_label,
                     floating=False,
                 ))
                 cur_y += mm_h + TILE_GAP
@@ -745,12 +762,23 @@ def run_gui(sock_path: str, timeout_ms: int, always_visible: bool) -> int:
 
 
 def format_waybar(state: MinimapState) -> dict:
-    """Format the active workspace+column coordinate (e.g. '1E') for Waybar."""
+    """Format the active strip letter before all screen numbers on that strip (e.g. 'A  1  2')."""
     scene = compute_scene(state)
     if scene is None or not scene.rows:
         return {"text": "", "tooltip": "", "class": "empty"}
 
     active_row = next((r for r in scene.rows if r.active), scene.rows[0])
+    strip_span = f"<span weight='bold' foreground='#5277C3'>{active_row.strip_letter}</span>"
+    screen_spans = []
+    for s in range(1, active_row.screen_count + 1):
+        if s == active_row.active_screen:
+            screen_spans.append(
+                f"<span weight='bold' foreground='#ffffff' background='#5277C34D'> {s} </span>"
+            )
+        else:
+            screen_spans.append(f"<span foreground='#ffffff99'> {s} </span>")
+    text = f"{strip_span}  {' '.join(screen_spans)}"
+
     lines = []
     for row in scene.rows:
         marker = "▸" if row.active else " "
@@ -766,7 +794,7 @@ def format_waybar(state: MinimapState) -> dict:
         lines.append(f"{marker} {row.badge}: {summary}")
 
     return {
-        "text": active_row.badge,
+        "text": text,
         "tooltip": "\n".join(lines),
         "class": "active" if active_row.tiles else "empty",
     }

@@ -127,8 +127,11 @@ in
     nix.settings = {
       builders-use-substitutes = true;
       # No `ssh-ng://${alias}` substituter: every local build blocks on it, so a
-      # flapping tunnel stalls the whole machine. HTTPS caches cover substitution;
-      # nl1-builder stays a builder only.
+      # flapping tunnel stalls the whole machine. Substitute over HTTPS via
+      # nl1-vm5 -> nl1-vm4 Harmonia instead, at priority 45 (behind
+      # cache.nixos.org's 40) so stock nixpkgs comes from the CDN and only
+      # custom/local builds pull from nl1.
+      extra-substituters = [ "https://nix-cache.supertype.io?priority=45" ];
       extra-trusted-public-keys = [ cfg.keys.cacheKey ];
     };
 

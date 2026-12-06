@@ -1,5 +1,5 @@
 # Out-of-tree OmniVision OV9234 IR sensor module (port of mainline ov9734).
-{ lib, stdenv, kernel }:
+{ lib, stdenv, kernel, kernelModuleMakeFlags }:
 
 stdenv.mkDerivation {
   pname = "ov9234";
@@ -9,20 +9,19 @@ stdenv.mkDerivation {
 
   hardeningDisable = [ "pic" ];
   nativeBuildInputs = kernel.moduleBuildDependencies;
+  makeFlags = kernelModuleMakeFlags ++ [
+    "-C"
+    "${kernel.dev}/lib/modules/${kernel.modDirVersion}/build"
+    "INSTALL_MOD_PATH=${placeholder "out"}"
+    "INSTALL_MOD_DIR=extra"
+  ];
 
-  buildPhase = ''
-    runHook preBuild
-    make -C ${kernel.dev}/lib/modules/${kernel.modDirVersion}/build \
-      M=$PWD modules
-    runHook postBuild
+  preBuild = ''
+    makeFlagsArray+=("M=$PWD")
   '';
 
-  installPhase = ''
-    runHook preInstall
-    install -Dm444 ov9234.ko \
-      $out/lib/modules/${kernel.modDirVersion}/extra/ov9234.ko
-    runHook postInstall
-  '';
+  buildTargets = [ "modules" ];
+  installTargets = [ "modules_install" ];
 
   meta = {
     description = "OmniVision OV9234 mono/IR camera sensor driver";

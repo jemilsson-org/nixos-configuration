@@ -1,7 +1,7 @@
 {
   inputs = {
     nixpkgs = {
-      url = "github:NixOS/nixpkgs/nixos-26.05";
+      url = "github:NixOS/nixpkgs/nixos-26.11";
     };
     nixpkgs-unstable = {
       url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -31,7 +31,7 @@
       url = "github:nix-community/NixOS-WSL/main";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Upstream Hyprland (jester only). Deliberately NOT following nixpkgs so
+    # Upstream Hyprland. Deliberately NOT following nixpkgs so
     # hyprland.cachix.org binaries stay usable; overriding nixpkgs would force
     # a local rebuild of hyprland + aquamarine + hyprutils etc.
     hyprland = {
@@ -45,24 +45,27 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Local Niri fork with multi-seat agent IPC, golden-angle cursors, and niri-mcp
-    # (jester only, pending a remote). Keeps its own pinned nixpkgs so niri's
-    # upstream cargoLock/Smithay toolchain stays aligned with its flake.
+    # (jester only, pending a remote). Follows stable nixpkgs to share one closure.
     niri-agent = {
       url = "git+file:///home/jonas/workspace/niri?ref=feat/agent-seats&shallow=1";
+      inputs.nixpkgs.follows = "nixpkgs";
     };
     # Local FreeBuds 6 companion app & Linux daemon (jester only, pending a remote).
-    # Keeps its own pinned nixpkgs so Tauri v2 / Rust / Bun toolchains stay aligned.
+    # Follows stable nixpkgs to share one toolchain and closure.
     freebuds-app = {
       url = "git+file:///home/jonas/workspace/freebuds-app?ref=master";
+      inputs.nixpkgs.follows = "nixpkgs";
     };
     # Local clean-room pure-Rust L2HC 1.0/2.0 encoder (jester PipeWire SPA plugin).
     libl2hc-rs = {
       url = "git+file:///home/jonas/workspace/libl2hc-rs?ref=master";
+      inputs.nixpkgs.follows = "nixpkgs";
     };
     # Local hamn agent CLI, ACP node, and Tauri desktop app (jester only, pending a remote).
-    # Keeps its own pinned nixpkgs so crate2nix / rust-overlay / Tauri / ort-sys stay aligned.
+    # Follows stable nixpkgs to share one toolchain, onnxruntime, and closure.
     hamn = {
       url = "git+file:///home/jonas/workspace/hamn?ref=master";
+      inputs.nixpkgs.follows = "nixpkgs";
     };
     # bambu-studio = {
     #   url = "github:zhaofengli/nixpkgs/bambu-studio";
@@ -195,6 +198,8 @@
         assert h.mandatoryFeatures == [ "heavy-mem" ];
         assert sort (hosts on) == sort (hosts off ++ [ "nl1-builder" "nl1-builder-heavy" ]);
         assert !(builtins.elem "ssh-ng://nl1-builder" (subs on));
+        assert builtins.elem "https://nix-cache.supertype.io?priority=45" (subs on);
+        assert !(builtins.elem "https://nix-cache.supertype.io?priority=45" (subs off));
         assert builtins.elem dummyCache on.nix.settings.extra-trusted-public-keys;
         assert lib.hasInfix "/bin/socat -T 900 - OPENSSL:" on.programs.ssh.extraConfig;
         assert lib.hasInfix "snihost=builder.decentgaming.io" on.programs.ssh.extraConfig;
@@ -801,17 +806,21 @@ assert scene is not None and scene.output_name == "eDP-1"
 assert len(scene.rows) == 1
 row = scene.rows[0]
 assert row.active and row.viewport is not None
-assert row.badge == "1A", row.badge
+assert row.strip_letter == "A", row.strip_letter
+assert row.screen_count == 2, row.screen_count
+assert row.active_screen == 1, row.active_screen
+assert row.badge == "A1", row.badge
 # 3 tiled + 1 floating tile
 assert len(row.tiles) == 4
 assert sum(1 for t in row.tiles if t.floating) == 1
-assert [t.coord for t in row.tiles if not t.floating] == ["A", "B", "B"]
-# Focus column 2 -> badge becomes 1B and Waybar emits 1B
+assert [t.coord for t in row.tiles if not t.floating] == ["1", "2", "2"]
+# Focus column 2 (screen 2) -> badge becomes A2 and Waybar emits strip letter A before screens 1 2
 _, show2 = st.apply_event({"WindowFocusChanged": {"id": 11}})
 assert show2
 wb = mm.format_waybar(st)
-assert wb["text"] == "1B", wb
-assert "[B:kitty]" in wb["tooltip"], wb
+assert ">A<" in wb["text"] and "> 1 <" in wb["text"] and "> 2 <" in wb["text"], wb
+assert wb["text"].index(">A<") < wb["text"].index("> 1 <") < wb["text"].index("> 2 <"), wb
+assert "[2:kitty]" in wb["tooltip"], wb
 # Viewport bracket should start ~halfway across column 1 (since tile_pos_in_workspace_view x=-961)
 col1 = row.tiles[0]
 vp_x, _, vp_w, _ = row.viewport
